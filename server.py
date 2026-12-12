@@ -30,6 +30,7 @@ Compatibilidad con claude.ai:
   URL: https://<domain>/mcp
   claude.ai soporta Streamable HTTP con SSE fallback.
 """
+import hmac
 import json
 import logging
 import os
@@ -884,6 +885,172 @@ async def health(request):
         "version": "1.0.0",
     })
 
+
+# ════════════════════════════════════════════════════════════════
+# SUPERFICIE BFF (REST read-only) para el Proxy BFF del Hub Django
+# ════════════════════════════════════════════════════════════════
+# Contrato: docs vuelo/RESPUESTA_CodeMCP_contrato_lectura_hub_2026-12-11
+# (SOL Antigravity 2026-12-02, Opcion B). Django (servicio web, autenticado)
+# consulta server-to-server; el navegador del colaborador NUNCA habla con este
+# server. En vez de exponer el sobre MCP a un cliente `requests`, se sirven dos
+# endpoints REST planos con bearer.
+#
+# Decisiones de diseño:
+#   - Auth por bearer: el MCP no tiene auth de aplicacion (solo host-guard anti
+#     DNS-rebinding). Este endpoint la AÑADE. Fail-closed: sin BFF_BEARER_TOKEN
+#     NO sirve (503), nunca "abierto por defecto" (S209 deny-by-default).
+#   - Allowlist de dominios server-side: la respuesta nunca incluye conceptos
+#     fuera de BFF_ALLOWED_DOMAINS. Django no necesita post-filtrar.
+#   - Reusa search_concepts / get_concept_with_relations: una sola fuente de
+#     logica, sin duplicar lo que ya sirven las tools MCP.
+#   - NO va detras del host-guard del MCP (ese protege el canal MCP contra
+#     browser-rebinding, que no aplica a un POST server-to-server autenticado),
+#     y asi el healthcheck de Railway sigue libre. El gate aqui es el bearer.
+
+# Allowlist fija (S209, SOL 2026-12-02 §4). Hardcodeada a proposito: una allowlist
+# deny-by-default no debe driftear via env sin pasar por code review.
+BFF_ALLOWED_DOMAINS = frozenset({
+    "business_logic",
+    "customer_intel",
+    "documentation",
+    "ux_patterns",
+    "workflow_protocols",
+    "user_communication",
+})
+
+# Pool de candidatos antes de filtrar por allowlist. El semantico ya corta en
+# similarity >= 0.3, asi que el pool esta acotado; pedimos el techo (50) para
+# maximizar recall dentro de la allowlist antes de truncar al limit del cliente.
+BFF_CANDIDATE_LIMIT = 50
+
+
+def _bff_token_ok(auth_header: Optional[str]):
+    """Verifica el bearer contra BFF_BEARER_TOKEN (leido por request, no al import).
+
+    Returns:
+        None  -> el server NO esta configurado (sin token) -> fail-closed (503)
+        False -> token ausente o invalido (401)
+        True  -> autorizado
+    """
+    expected = os.environ.get("BFF_BEARER_TOKEN", "").strip()
+    if not expected:
+        return None
+    if not auth_header or not auth_header.startswith("Bearer "):
+        return False
+    presented = auth_header[len("Bearer "):].strip()
+    # compare_digest: comparacion en tiempo constante (anti timing attack).
+    return hmac.compare_digest(presented, expected)
+
+
+def _bff_filter_allowlist(concepts: list, limit: int) -> list:
+    """Deja solo conceptos cuyo dominio intersecte la allowlist; trunca a limit.
+
+    Los candidatos vienen pre-ordenados por similaridad, asi que truncar al
+    vuelo preserva el ranking de los allowlisted top-`limit`.
+    """
+    out = []
+    for c in concepts:
+        domains = c.get("domains") or []
+        if any(d in BFF_ALLOWED_DOMAINS for d in domains):
+            out.append(c)
+            if len(out) >= limit:
+                break
+    return out
+
+
+def _bff_search_payload(query: str, limit: int) -> dict:
+    """Busqueda semantica + filtro allowlist. Misma forma que cs_search_concepts."""
+    res = search_concepts(
+        query=query,
+        domain=None,
+        project=None,
+        limit=BFF_CANDIDATE_LIMIT,
+    )
+    filtered = _bff_filter_allowlist(res["concepts"], limit)
+    payload = {
+        "count": len(filtered),
+        "query": query,
+        "search_mode": res["search_mode"],
+        "degraded": res["degraded"],
+        "concepts": filtered,
+    }
+    if res.get("warning"):
+        payload["warning"] = res["warning"]
+    return payload
+
+
+async def _bff_guard(request):
+    """Devuelve una JSONResponse de rechazo, o None si el request esta autorizado."""
+    auth = _bff_token_ok(request.headers.get("Authorization"))
+    if auth is None:
+        return JSONResponse(
+            {"error": "BFF no configurado en el servidor"}, status_code=503
+        )
+    if not auth:
+        return JSONResponse({"error": "no autorizado"}, status_code=401)
+    return None
+
+
+async def bff_search(request):
+    rejected = await _bff_guard(request)
+    if rejected is not None:
+        return rejected
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"error": "JSON invalido"}, status_code=400)
+    query = (body.get("query") or "").strip() if isinstance(body, dict) else ""
+    if not query:
+        return JSONResponse({"error": "campo 'query' requerido"}, status_code=400)
+    limit = body.get("limit", 10)
+    if isinstance(limit, bool) or not isinstance(limit, int) or not (1 <= limit <= 50):
+        return JSONResponse(
+            {"error": "campo 'limit' fuera de rango (1-50)"}, status_code=400
+        )
+    try:
+        payload = _bff_search_payload(query, limit)
+    except Exception:  # noqa: BLE001
+        logging.exception("bff_search backend fallo")
+        return JSONResponse({"error": "backend no disponible"}, status_code=503)
+    return JSONResponse(payload)
+
+
+async def bff_graph(request):
+    rejected = await _bff_guard(request)
+    if rejected is not None:
+        return rejected
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"error": "JSON invalido"}, status_code=400)
+    concept_name = (
+        (body.get("concept_name") or "").strip() if isinstance(body, dict) else ""
+    )
+    if not concept_name:
+        return JSONResponse(
+            {"error": "campo 'concept_name' requerido"}, status_code=400
+        )
+    depth = body.get("depth", 1)
+    if isinstance(depth, bool) or not isinstance(depth, int) or not (1 <= depth <= 3):
+        return JSONResponse(
+            {"error": "campo 'depth' fuera de rango (1-3)"}, status_code=400
+        )
+    try:
+        data = get_concept_with_relations(concept_name=concept_name, depth=depth)
+    except Exception:  # noqa: BLE001
+        logging.exception("bff_graph backend fallo")
+        return JSONResponse({"error": "backend no disponible"}, status_code=503)
+    if not data:
+        return JSONResponse(
+            {
+                "error": f"Concepto no encontrado: '{concept_name}'",
+                "suggestion": "Usa /bff/v1/search para buscar por texto.",
+            },
+            status_code=404,
+        )
+    return JSONResponse(data)
+
+
 mcp_http = mcp.http_app(
     allowed_hosts=MCP_ALLOWED_HOSTS,
     allowed_origins=MCP_ALLOWED_ORIGINS or None,
@@ -892,6 +1059,8 @@ mcp_http = mcp.http_app(
 app = Starlette(
     routes=[
         Route("/health", health),
+        Route("/bff/v1/search", bff_search, methods=["POST"]),
+        Route("/bff/v1/graph", bff_graph, methods=["POST"]),
     ],
     lifespan=mcp_http.lifespan,
 )
