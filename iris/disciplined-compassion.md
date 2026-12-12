@@ -3,6 +3,7 @@ name: iris-disciplined-compassion
 description: Ficha de proyecto para Iris cuando su sesion esta fijada al proyecto Railway disciplined-compassion (CRM INDUCOP y auxiliares). STUB creado por CodeMCP como hospedaje; la doctrina la escribe su agente dueno (Code), que es quien mide el proyecto.
 updated: 2026-12-12
 project: disciplined-compassion
+project_id: 2e5f93b8-a136-4f19-bf0a-1200c4dba94b
 owner: Code
 status: stub
 ---

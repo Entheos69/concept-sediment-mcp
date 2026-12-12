@@ -1,0 +1,6 @@
+# Manifiesto de ruteo del hub de Iris.  Formato:  RAILWAY_PROJECT_ID <espacio/tab> ficha
+# La llave AUTORITATIVA es el PROJECT_ID (inmutable); el nombre de archivo es legible.
+# El bootstrap resuelve: 1) por ID aqui;  2) si no, por RAILWAY_PROJECT_NAME (iris/<nombre>.md);  3) si no, _default.md
+# Verificado 2026-12-12 (Iris): RAILWAY_PROJECT_ID coincide con el id del dashboard / list-projects.
+2e5f93b8-a136-4f19-bf0a-1200c4dba94b	disciplined-compassion.md
+# <PENDIENTE medir con Iris en ese proyecto>	balanced-determination.md

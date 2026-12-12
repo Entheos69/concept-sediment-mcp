@@ -56,13 +56,13 @@ El protocolo universal (este archivo) es igual en todo servicio. Lo que cambia e
 
 ### Tabla de ruteo (proyecto Railway -> ficha)
 
-La llave es el **nombre de proyecto** (`RAILWAY_PROJECT_NAME`, inyectada por Railway en cada contenedor; coincide con lo que reporta `list-projects`). Se eligió el proyecto, no el servicio, porque cada sesión de Iris está fijada a un proyecto, y porque los nombres de proyecto son únicos por cuenta mientras que los de servicio se repiten (`Postgres`, `Redis`).
+La llave **autoritativa es el `RAILWAY_PROJECT_ID`** (identificador inmutable; Iris verificó el 2026-12-12 que coincide con el id del dashboard / `list-projects`). El `RAILWAY_PROJECT_NAME` es editable y no está garantizado que coincida, así que sirve solo de llave **interina** mientras no se registra el ID. Se rutea por proyecto, no por servicio, porque cada sesión de Iris está fijada a un proyecto. El mapeo ID -> ficha vive en `iris/_routes.tsv`.
 
-| Proyecto | Ficha | Servicios | Dueño de la ficha |
-|----------|-------|-----------|-------------------|
-| `balanced-determination` | `iris/balanced-determination.md` | mcp-server, concept-sediment, pgVector-Railway | CodeMCP (+ CodeCS) |
-| `disciplined-compassion` | `iris/disciplined-compassion.md` | inducop-ecommerce, inducop-worker, inducop-cron-cleanup, inducop-cron-dlp, Redis, Postgres | Code |
-| *(sin match)* | `iris/_default.md` | — | — (mide todo, no asumas) |
+| Proyecto | `RAILWAY_PROJECT_ID` | Ficha | Servicios | Dueño |
+|----------|----------------------|-------|-----------|-------|
+| `balanced-determination` | *(pendiente de medir)* | `iris/balanced-determination.md` | mcp-server, concept-sediment, pgVector-Railway | CodeMCP (+ CodeCS) |
+| `disciplined-compassion` | `2e5f93b8-...-1200c4dba94b` | `iris/disciplined-compassion.md` | inducop-ecommerce, inducop-worker, inducop-cron-cleanup, inducop-cron-dlp, Redis, Postgres | Code |
+| *(sin match)* | — | `iris/_default.md` | — | — (mide todo, no asumas) |
 
 Cada ficha la escribe el **agente dueño de ese proyecto** (quien lo mide), aunque todas se hospeden en este repo. CodeMCP custodia la estructura y el router; no es autor de la doctrina ajena. Un renombre de proyecto cae a `_default` (seguro) hasta que se renombre la ficha; nunca carga la de otro proyecto.
 
@@ -70,20 +70,26 @@ Cada ficha la escribe el **agente dueño de ese proyecto** (quien lo mide), aunq
 
 ### Comando de bootstrap (idéntico en todo servicio de todo proyecto)
 
-Trae el router y la ficha del proyecto desde el hub público. El proyecto se autoselecciona con `RAILWAY_PROJECT_NAME` (inyectada por Railway en cada contenedor); si falta o no hay ficha, cae a `_default`. Idempotente, solo lectura:
+Trae el router y la ficha del proyecto desde el hub público. Resuelve la ficha en cascada:
+**1) por `RAILWAY_PROJECT_ID` en el manifiesto `iris/_routes.tsv` (autoritativo); 2) si no, por
+`RAILWAY_PROJECT_NAME` (`iris/<nombre>.md`); 3) si no, `_default.md`.** Idempotente, solo lectura:
 
 ```sh
 IRIS_HUB="https://raw.githubusercontent.com/Entheos69/concept-sediment-mcp/master"
-IRIS_PROJ="${RAILWAY_PROJECT_NAME:-_default}"
 curl -fsSL "$IRIS_HUB/Iris.md" -o Iris.md
-curl -fsSL "$IRIS_HUB/iris/$IRIS_PROJ.md" -o iris_proyecto.md \
+# 1) por ID (llave inmutable, via manifiesto)
+FICHA=$(curl -fsSL "$IRIS_HUB/iris/_routes.tsv" 2>/dev/null \
+        | awk -v id="${RAILWAY_PROJECT_ID:-}" '!/^#/ && $1==id {print $2; exit}')
+# 2) si no hubo match por ID, por nombre;  3) y si no, _default
+FICHA="${FICHA:-${RAILWAY_PROJECT_NAME:-_default}.md}"
+curl -fsSL "$IRIS_HUB/iris/$FICHA" -o iris_proyecto.md \
   || curl -fsSL "$IRIS_HUB/iris/_default.md" -o iris_proyecto.md
 ```
 
-- `-f`: si la ficha no existe (404, proyecto sin ficha), curl falla y dispara el fallback a `_default.md`.
-- Si Iris corre desde su máquina de trabajo (donde NO existe la env var del contenedor), fija la llave con el nombre de proyecto que midió: `IRIS_PROJ=balanced-determination`.
+- `-f`: si la ficha elegida no existe (404), curl falla y dispara el fallback a `_default.md`.
+- La llave por ID es la recomendada por Iris: `RAILWAY_PROJECT_NAME` es editable y no está garantizado que coincida con el dashboard; el ID sí (verificado 2026-12-12). El nombre queda de red interina hasta registrar el ID en `_routes.tsv`.
+- Si Iris corre desde su máquina de trabajo (sin las env vars del contenedor), fija la llave a mano con el proyecto que midió: `RAILWAY_PROJECT_ID=<id>` o, en su defecto, el nombre.
 - Apunta a `master` (última versión). Para fijar una versión, cambiar `master` por un tag o SHA.
-- **Upgrade a llave inmutable (recomendación de Iris):** si se prefiere `RAILWAY_PROJECT_ID` (identificador, no etiqueta editable), el hub lleva un manifiesto `iris/_routes.tsv` (`PROJECT_ID<TAB>ficha`) y el bootstrap resuelve la ficha por id. Pendiente de medir los IDs; mientras, la llave es el nombre.
 
 ## Gates obligatorios (verificar ANTES de actuar)
 

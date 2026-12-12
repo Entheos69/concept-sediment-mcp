@@ -30,10 +30,12 @@ Ningún proyecto Railway puede llamarse como estos. El nombre de archivo de una 
 2. **Crear la ficha.** `cp iris/_TEMPLATE.md iris/<nombre-del-proyecto>.md` y llenarla con lo medido.
    La escribe el **agente dueño del proyecto** (quien lo mide), no CodeMCP. Solo NOMBRES de variables,
    jamás valores: el repo es público.
-3. **Registrar la ruta.** Añadir una fila a la tabla de ruteo de `../Iris.md` (proyecto -> ficha ->
-   servicios -> dueño).
-4. **(Opcional, llave inmutable)** Si se usa `RAILWAY_PROJECT_ID`, añadir `PROJECT_ID<TAB>ficha` a
-   `_routes.tsv`.
+3. **Registrar la ruta por ID (autoritativo).** Añadir `RAILWAY_PROJECT_ID <espacio> <ficha>` a
+   `_routes.tsv`. El ID es la llave inmutable (Iris verificó que coincide con el dashboard); el nombre
+   de archivo solo es legible. Sin esta fila, el proyecto rutea por nombre (interino) hasta que se
+   registre, y por eso un rename lo tiraría a `_default`.
+4. **Registrar en la tabla legible.** Añadir una fila a la tabla de ruteo de `../Iris.md`
+   (proyecto -> ID -> ficha -> servicios -> dueño), para que un humano vea el mapeo.
 5. **Publicar.** Commit + push a `master`. Nota: push a este repo **redeploya `mcp-server`** una vez
    (auto-deploy); es aceptable para esta clase de cambio.
 6. **Verificar.** Que `curl` del raw de la ficha nueva devuelva 200, y que el bootstrap la seleccione en

@@ -3,6 +3,7 @@ name: iris-balanced-determination
 description: Ficha de proyecto para Iris cuando su sesion esta fijada al proyecto Railway balanced-determination (servicios mcp-server, concept-sediment, pgVector-Railway). Se carga ADEMAS del router Iris.md, seleccionada por el nombre de proyecto medido en el arranque. Capa C (doctrina durable) mas pistas de mapa (capa B, re-medir siempre en vivo).
 updated: 2026-12-12
 project: balanced-determination
+project_id: <PENDIENTE: medir RAILWAY_PROJECT_ID con Iris en este proyecto y registrarlo en iris/_routes.tsv>
 owner: CodeMCP
 co_owner: CodeCS
 ---
