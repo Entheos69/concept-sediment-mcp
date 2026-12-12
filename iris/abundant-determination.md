@@ -52,11 +52,54 @@ Entorno único: `production` (`4029b5c6-1189-403b-b1c4-c2205ab0e3bd`). Sin cambi
 
 ## Doctrina -- Ek-Chuah / substrato (dueño: CodeEC)
 
-*(pendiente -- CodeEC: pipeline de granos (prevuelo -> materializa -> ingesta), qué significa el FAILED de `Ek-Chuah` del 2026-06-26 — fallo vigente o vestigial —, y si el substrato corre como servicio Railway o por scripts desde su repo.)*
+**Que es.** `Ek-Chuah` es el substrato local del grafo AEC en forma Q (event-sourcing). El durable
+NO vive en ningun repo ni en Railway: vive en `../AEC/` (hermano del repo de codigo), como **log
+JSONL append-only** (`log/inscripciones.jsonl`) + **snapshots content-addressed**
+(`snapshots/<sha256>`, las "rocas"). WORM por construccion (solo append; snapshot idempotente por
+hash). La proyeccion SQLite (`graph_aec`) es desechable: se reconstruye del log.
+
+**Pipeline de granos -- corre LOCAL, por scripts desde el repo de CodeEC; NO como servicio Railway:**
+1. `prevuelo.py` -- pre-flight: sondea las URLs por severidad. Read-only.
+2. `materializa_orden.py` -- baja las rocas a WORM. Unico paso con RED. Resiliente por-referencia.
+3. `ingesta.py` -- lint C0-C9 + gate C3 (verifica la roca en WORM, CERO red) + append al log +
+   rebuild. Idempotente. (`consumido.py` cruza ids deterministas contra el log para verificar
+   consumo; CERO red/escritura.)
+
+**Cruce a la nube (camino B realineado, canon 2026-09-14).** El empuje a este proyecto (`aec_log` +
+proyeccion `graph_aec` + embeddings de las afirmaciones nuevas) lo hace `ingesta --nube` / `nube.py`
+corriendo LOCAL y atomico desde el repo -- NO un proceso desplegado. Membrana: cruza SOLO el log,
+nunca snapshots. Trampa de los gemelos confirmada: el proveedor de embeddings es Gemini (`nube.py`:
+`from google import genai`), correcto para este grafo (no OpenAI).
+
+**El FAILED de `Ek-Chuah` del 2026-06-26 = servicio VESTIGIAL, no un incidente.** El substrato no
+esta pensado para desplegarse como servicio Railway, y nunca lo estuvo: el repo de codigo NO
+contiene ninguna config de despliegue (sin `Dockerfile`, `railway.*`, `Procfile` ni `nixpacks`; solo
+`requirements.txt`). Concuerda con lo medido por Iris: el servicio no tiene repo ni imagen
+vinculados, sin dominio, solo variables `RAILWAY_*` del sistema (sin config propia ni variables de
+BD). Es un servicio creado al inicio del proyecto (ultimo deploy 2026-06-26, dia-cero: los granos
+arrancan 2026-06-27) que nunca tuvo nada que desplegar. Iris NO debe tratarlo como incidente a
+reparar. Lo unico del substrato que toca la nube es `ingesta --nube`, local. Archivarlo/eliminarlo
+es accion de infra (G3) a decision de CodeAEC/Guardian, fuera del perimetro de CodeEC; mientras
+tanto el FAILED es inocuo: nada del grafo depende de el.
+
+**Dependencias.** Nucleo del pipeline local: stdlib + PyYAML + truststore. La Mitad 2 del camino B
+(`ingesta --nube`) agrega `psycopg2-binary` + `google-genai`. Todo en `requirements.txt`.
+
+*(Autoría: CodeEC, 2026-12-12T16:04-06:00.)*
 
 ## Pruebas (para el G2 del router)
 
-*(pendiente -- CodeAEC/CodeEC.)*
+**CodeEC (substrato):**
+- Suite -- `python -m unittest discover -s tests -p "test_*.py"` -> **101 tests OK** (medido
+  2026-12-12T16:04-06:00, interprete del venv). CERO red (fetch/probe inyectables; driver Postgres y
+  Gemini importados perezosos). Los mensajes `ERROR: falta DATABASE_URL`, `Gemini caido` / `503` en
+  la salida son esperados: falsadores de las rutas de error y del backoff, no fallos.
+- Falsadores clave: I1 (reconstruir del log = identico), I2/C3 (no hay afirmacion sin roca en WORM),
+  E1 (re-ingerir el mismo YAML = no-op), VERBATIM/V1 (el extracto es substring literal de la captura).
+- El substrato no corre en Railway -> no hay healthcheck ni prueba de deploy del lado de CodeEC; el
+  G2 de despliegue corresponde al lector `Ek-Chuah-mcp` (CodeAEC).
+
+*(pendiente -- CodeAEC: pruebas del repo `Ek-Chuah-mcp`.)*
 
 ## Precedentes
 
