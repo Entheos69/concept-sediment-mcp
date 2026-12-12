@@ -24,6 +24,15 @@ def _get_database_url() -> str:
     # SQLAlchemy necesita 'postgresql://' no 'postgres://'
     if url.startswith("postgres://"):
         url = url.replace("postgres://", "postgresql://", 1)
+    # Driver psycopg2 EXPLICITO. SQLAlchemy 2.1 cambio el driver default de
+    # 'postgresql://' (sin driver) de psycopg2 a psycopg v3; el deploy instala
+    # psycopg2-binary, NO psycopg v3, asi que un URL sin driver crashea el engine
+    # al arrancar -> healthcheck sin respuesta -> deploy caido (2026-12-12, redeploy
+    # por BFF_BEARER_TOKEN; sqlalchemy>=2.0 sin pin resolvio a 2.1.10). Fijar el
+    # driver nos independiza del default version-dependiente. Solo tocamos el URL
+    # sin driver explicito; 'postgresql+otrodriver://' se respeta.
+    if url.startswith("postgresql://"):
+        url = url.replace("postgresql://", "postgresql+psycopg2://", 1)
     return url
 
 

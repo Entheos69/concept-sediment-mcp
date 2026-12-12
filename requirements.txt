@@ -2,7 +2,11 @@
 # Pineado: 3.4.3 introdujo validación Host/Origin (421 sin allowed_hosts).
 # server.py ya la configura — no despinear sin revisar HostOriginGuardMiddleware.
 fastmcp==3.4.3
-sqlalchemy>=2.0
+# Cap <2.1: SQLAlchemy 2.1 cambio el driver default de 'postgresql://' de
+# psycopg2 a psycopg v3 (no instalado) -> engine crashea al arrancar (deploy
+# caido 2026-12-12). El cap mantiene la linea 2.0.x que valida la suite
+# (build == test) y psycopg2 como default. db.py ademas fija +psycopg2 explicito.
+sqlalchemy>=2.0,<2.1
 psycopg2-binary>=2.9
 openai>=1.0
 pydantic>=2.0
