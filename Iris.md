@@ -181,9 +181,14 @@ Los nombres cambiaron respecto al canon (`camelCaseTool`). Ahora son minúsculas
 | `environmentStatusTool` | `environment-status` | |
 | `getServiceConfigTool` | `get-service-config`, `describe-service` | |
 | `listDeploymentsTool` | `list-deployments` | |
-| `getDeploymentInfoTool` | `get-deployment-diagnosis` | No es idéntica. Sin probar. |
+| `getDeploymentInfoTool` | `list-deployments` (SHA, rama, mensaje, estado) | `get-deployment-diagnosis` solo aplica a deploys fallidos. Verificado 2026-12-12. |
 | `updateServiceTool` | `update-service` (configuración), `set-variables` (variables) | |
-| `deployLogsSearchTool` | Sin equivalente verificado | Candidatas: `railql-query`, `get-status`. Verificar antes de citar. |
+| `deployLogsSearchTool`, `buildLogsSearchTool`, `httpLogsSearchTool` | `railql-query` con `logs{}`, `build_logs{}`, `http{}` | Verificado 2026-12-12. Retención 30 días. Ojo: `level` no es fiable — líneas INFO salen con `level=error`, filtrar por `level=error` da falsos positivos. |
+| `serviceMetricsTool`, `http*Tool` | `railql-query`: `metric railway.cpu.time`, `railway.memory.usage`, `http{}` rollup | Verificado 2026-12-12. |
+| `deployServiceTool` | `redeploy` (deploy existente, con `latestCommit` o `commitSha`) | `create-deployment` crea un servicio nuevo, no es lo mismo. `restart-service` reinicia sin reconstruir. |
+| `readContainerFileTool`, `tailContainerFileTool`, `listContainerFilesTool` | Sin equivalente | No hay lectura de archivos del contenedor; los logs son el sustituto. |
+| `removeServiceTool`, `removeVolumeTool`, `removeBucketTool` | Sin equivalente | Sí existen `delete-domain`, `delete-webhook`, `delete-monitor`, `delete-automation`, `delete-feature-flag` y `drop-database-index`. |
+| `serviceAutoDeployTool` | Sin interruptor | `connect-service-source` con `commitSha` fija a un commit y pausa el seguimiento de la rama. |
 
 ### Lectura (no requieren autorización)
 
@@ -226,4 +231,6 @@ Los nombres cambiaron respecto al canon (`camelCaseTool`). Ahora son minúsculas
 
 ### Ausentes al medir
 
-`request-variables` y `create-verifier` no aparecen con `tool_search`. Consecuencia: los secretos los crea el Guardián a mano en la pestaña Variables, y los despliegues no se pueden verificar con verificador. Se verifica con lectura (G4, punto 3).
+- `request-variables` y `create-verifier` no aparecen con `tool_search`. Consecuencia: los secretos los crea el Guardián a mano en la pestaña Variables, y los despliegues no se pueden verificar con verificador. Se verifica con lectura (G4, punto 3).
+- **Sin lectura de archivos del contenedor** (`read/tail/listContainerFiles` no tienen equivalente): los logs vía `railql-query` son el sustituto.
+- **Iris no ejecuta `manage.py` ni ningún comando dentro del contenedor de un servicio**: su `bash` corre en la máquina de trabajo, no en el contenedor de Django ni de mcp-server. Lo que requiera shell del servicio va por otra vía.
