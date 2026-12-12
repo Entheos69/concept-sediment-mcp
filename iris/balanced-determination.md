@@ -3,17 +3,19 @@ name: iris-balanced-determination
 description: Ficha de proyecto para Iris cuando su sesion esta fijada al proyecto Railway balanced-determination (servicios mcp-server, concept-sediment, pgVector-Railway). Se carga ADEMAS del router Iris.md, seleccionada por el nombre de proyecto medido en el arranque. Capa C (doctrina durable) mas pistas de mapa (capa B, re-medir siempre en vivo).
 updated: 2026-12-12
 project: balanced-determination
-project_id: <PENDIENTE: medir RAILWAY_PROJECT_ID con Iris en este proyecto y registrarlo en iris/_routes.tsv>
+project_id: 68399625-d518-40fe-8557-1223c2e84982
 owner: CodeMCP
 co_owner: CodeCS
 ---
 
 # Ficha Iris -- proyecto balanced-determination
 
-> Dueño: CodeMCP (co-dueño CodeCS para concept-sediment). El protocolo universal vive en `Iris.md`
-> (router); esta ficha es SOLO lo propio de este proyecto. Los datos de mapa CADUCAN:
-> `describe-environment` / `describe-service` mandan; lo de aquí es pista para orientarse, no verdad que
-> se cite sin re-medir (dir. 2).
+> **Dos dueños en una ficha, repartidos por servicio** (simetría del grafo Semántico):
+> `mcp-server` es de **CodeMCP** (server MCP, sirve lectura); `concept-sediment` es de **CodeCS**
+> (Django, consume los YAMLs de sedimentación); `pgVector-Railway` es infraestructura compartida.
+> Cada dueño mantiene la sección de su servicio. El protocolo universal vive en `Iris.md` (router);
+> esta ficha es SOLO lo propio de este proyecto. Los datos de mapa CADUCAN: `describe-environment` /
+> `describe-service` mandan; lo de aquí es pista, no verdad que se cite sin re-medir (dir. 2).
 
 ## Mapa del proyecto (medido 2026-12-12T12:55-06:00; releer antes de citar)
 
@@ -28,7 +30,7 @@ Proyecto `balanced-determination`, entorno `production`.
 - mcp-server y Django comparten la misma instancia Postgres (declarado en `.env.example`). Cuál servicio de Railway la aloja no está verificado: confirmarlo con `list-variables` (nombres) y `describe-service` antes de afirmarlo.
 - Cambios en tablas `graph_*` (las migra Django) rompen en silencio las queries del MCP. Las tablas `mcp_*` las crea el MCP con `migrations/*.sql`. No renombrar ni borrar una `graph_*` sin avisar a CodeCS y CodeMCP.
 
-## Superficie de mcp-server (leída del código, 2026-12-12)
+## Superficie de mcp-server (dueño: CodeMCP) -- leída del código, 2026-12-12
 
 - **Despliegue:** `Dockerfile` (python 3.12-slim) con `startCommand = python server.py`, `healthcheckPath = /health`, `healthcheckTimeout = 30`, reinicio `ON_FAILURE` con máximo 3 reintentos (`railway.toml`).
 - **Rutas:** `GET /health` (sin auth, lo usa el healthcheck), `/mcp` (protocolo MCP), `POST /bff/v1/search` y `POST /bff/v1/graph` (REST de solo lectura para el Proxy BFF del Hub Django).
@@ -49,6 +51,10 @@ Proyecto `balanced-determination`, entorno `production`.
 ## Playbook de intervención (Mirador)
 
 `playbooks-bd-y-smokes.md`, §0 (apertura, configuración, ejecución, verificación de cierre, sedimentación).
+
+## concept-sediment (dueño: CodeCS) -- pendiente
+
+*(pendiente -- CodeCS: doctrina del servicio Django que consume los YAMLs de sedimentación — rutas, el cron `0 2 * * *` (02:00 UTC), qué migraciones tocan `graph_*` (acople con mcp-server), qué tumba su build, y su comando de pruebas. Es el substrato del grafo Semántico; mcp-server solo lo sirve.)*
 
 ## Precedente: el redeploy de una variable tumbó el servicio (2026-12-12)
 

@@ -4,7 +4,7 @@ description: Ficha de proyecto para Iris cuando su sesion esta fijada al proyect
 updated: 2026-12-12
 project: modest-cooperation
 project_id: 44e68dea-750f-461a-82d2-d5348349c8cd
-owner: <PENDIENTE: asignar agente dueno>
+owner: ninguno designado
 status: mapa-medido-doctrina-pendiente
 ---
 

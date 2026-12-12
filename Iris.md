@@ -60,14 +60,16 @@ La llave **autoritativa es el `RAILWAY_PROJECT_ID`** (identificador inmutable; I
 
 | Proyecto | `RAILWAY_PROJECT_ID` | Ficha | Servicios | Dueño |
 |----------|----------------------|-------|-----------|-------|
-| `balanced-determination` | *(pendiente de medir)* | `iris/balanced-determination.md` | mcp-server, concept-sediment, pgVector-Railway | CodeMCP (+ CodeCS) |
+| `balanced-determination` | `68399625-...-1223c2e84982` | `iris/balanced-determination.md` | mcp-server, concept-sediment, pgVector-Railway | CodeMCP (server) + CodeCS (substrato) |
 | `disciplined-compassion` | `2e5f93b8-...-1200c4dba94b` | `iris/disciplined-compassion.md` | inducop-ecommerce, inducop-worker, inducop-cron-cleanup, inducop-cron-dlp, Redis, Postgres | Code |
-| `modest-cooperation` | `44e68dea-...-d5348349c8cd` | `iris/modest-cooperation.md` | qr-reader-app | *(pendiente asignar)* |
+| `modest-cooperation` | `44e68dea-...-d5348349c8cd` | `iris/modest-cooperation.md` | qr-reader-app | ninguno designado |
 | `energetic-charm` | `8076a3e5-...-093f85641fd0` | `iris/energetic-charm.md` | heavy_transport_quoter, Postgres | CodeCORE |
-| `abundant-determination` | `f9b379c4-...-997c659c9be0` | `iris/abundant-determination.md` | Ek-Chuah-mcp, Ek-Chuah, pgvector | CodeAEC (+ CodeEC) |
+| `abundant-determination` | `f9b379c4-...-997c659c9be0` | `iris/abundant-determination.md` | Ek-Chuah-mcp, Ek-Chuah, pgvector | CodeAEC (server) + CodeEC (substrato) |
 | *(sin match)* | — | `iris/_default.md` | — | — (mide todo, no asumas) |
 
 Cada ficha la escribe el **agente dueño de ese proyecto** (quien lo mide), aunque todas se hospeden en este repo. CodeMCP custodia la estructura y el router; no es autor de la doctrina ajena. Un renombre de proyecto cae a `_default` (seguro) hasta que se renombre la ficha; nunca carga la de otro proyecto.
+
+En los **proyectos de grafo** (`balanced-determination`, `abundant-determination`) hay **dos dueños repartidos por servicio**: el *server* que sirve lectura MCP (CodeMCP / CodeAEC) y el *substrato* que consume los YAMLs o granos (CodeCS / CodeEC). Una sola ficha, pero cada dueño mantiene la sección de su servicio.
 
 **Para agregar un proyecto nuevo** (medir con el cuestionario, crear la ficha desde la plantilla, registrar la ruta, publicar): seguir `iris/README.md`. Plantilla: `iris/_TEMPLATE.md`.
 
