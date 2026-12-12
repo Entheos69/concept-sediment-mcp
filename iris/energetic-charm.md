@@ -35,13 +35,13 @@ Confirmadas por CodeCORE contra el código (barrido de `os.environ`/`os.getenv`,
 
 **Llave maestra (requerida):**
 - `DATABASE_URL` — doble función: (a) su **sola presencia** es el interruptor de entorno
-  (`IS_RAILWAY = os.environ.get('DATABASE_URL') is not None`); sin ella la app cae a modo
-  LOCAL (config de desarrollo). (b) Es la cadena
-  de conexión, parseada por `dj-database-url`.
+  (`IS_RAILWAY = os.environ.get('DATABASE_URL') is not None`); sin ella la app cae a config
+  LOCAL de desarrollo (no apta para Railway). (b) Es la cadena de conexión, parseada por
+  `dj-database-url`.
 
 **Requeridas en modo Railway (leídas en `base.py` solo si `IS_RAILWAY`):**
 - `SECRET_KEY` — sin default; `None` si falta.
-- `ALLOWED_HOSTS` -- requerida (vacia rompe toda peticion). Alimenta ademas
+- `ALLOWED_HOSTS` — requerida (vacía rompe toda petición). Alimenta además
   `CSRF_TRUSTED_ORIGINS` y `CORS_ALLOWED_ORIGINS` (derivados en código, no son variables).
 - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` — requeridas para media
   (en Railway `DEFAULT_FILE_STORAGE` = Cloudinary). La app arranca sin ellas, pero toda operación
@@ -93,11 +93,12 @@ Confirmadas por CodeCORE contra el código (barrido de `os.environ`/`os.getenv`,
   asume el Dockerfile) es `DJANGO_SETTINGS_MODULE=config.settings.base`, que usa `DATABASE_URL` tal cual.
   **Confirmar en el dashboard qué módulo está fijado**: invariante operativo no visible en el repo.
 - Detección de entorno = presencia de `DATABASE_URL`, no una bandera. Un contenedor sin ella se cree
-  "local" (config de desarrollo).
+  "local" (config de desarrollo, Postgres local): nunca desplegar así en Railway.
 
 **Rutas / healthcheck (`config/urls.py`):**
-- No hay endpoint de salud dedicado; el catch-all del SPA responde 200 en / para toda
-  ruta no-API; el healthcheck de Railway que pegue a `/` recibe 200 del SPA.
+- No hay endpoint de salud dedicado; el catch-all del SPA responde 200 en `/`. Caveat operativo: el
+  healthcheck de Railway a `/` pasa aunque el backend esté degradado — no confiar solo en él al validar
+  un deploy.
 - API bajo `/api/{auth,config,catalog,clients,quoter,ai}/`. Admin en `/admin/`. JWT (SimpleJWT) con
   rotación + blacklist.
 

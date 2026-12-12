@@ -38,25 +38,14 @@ de Railway; re-medir con `describe-service`).
 
 **Acople de datos — quién comparte qué (y qué rompe en silencio):**
 
-[redactado del historico por higiene de repo publico]
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+- **Postgres** lo comparten los 4 `inducop-*` (misma BD). Guardarraíles operativos: solo el **web** migra
+  (worker y crons no) — tras un deploy con migración, confirmar que `inducop-ecommerce` reinició y aplicó
+  la migración ANTES de confiar en worker/crons. Una migración destructiva (G3) golpea a los 4 a la vez y
+  es irreversible en el Postgres de Railway.
+- **Redis** = broker de Celery (db=0) + cache cross-worker (db=1), aislados por db (invariante: no
+  colapsarlas). Guardarraíl operativo clave: **no apagar ni escalar a 0 `inducop-worker` mientras
+  `SEND_ASYNC=True`** (los emails se encolan y dependen del worker; reversible con `SEND_ASYNC=False`).
+  `REDIS_URL` la inyecta el servicio Redis y es requerida en prod.
 
 **Invariantes que no se tocan:**
 
@@ -131,9 +120,10 @@ pointers para el Guardián/Code): `docs/MANUAL_OPERACIONES_CORE.md` (retención/
 - **(S158) — flag fantasma.** Una var que el código leía y el servicio no definía costó 6 sesiones. *Para
   Iris:* el valor de una env var solo se observa dentro del proceso; el inventario (`VARIABLES_RAILWAY.yaml`)
   es la foto, el careo (`flags_usuario --careo`) es el testigo.
-[redactado del historico por higiene de repo publico]
-
-
+- **2026-10 (S228) — incidente de seguridad (detalle en runbook privado).** *Para Iris:* al tocar
+  config o secretos de este proyecto, tratarlos con cuidado y confirmar con el Guardián antes de nada;
+  el estado y la bitácora de rotación viven en `docs/vuelo/RUNBOOK_ROTACION_SECRETOS_RAILWAY_*` (repo
+  privado), no en esta ficha pública.
 - **Webhook GitHub→Railway flakea a veces.** Verificar con `listDeploymentsTool` que el commit esperado
   quedó desplegado ANTES de probar un cambio.
 
