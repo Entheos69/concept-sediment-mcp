@@ -62,6 +62,7 @@ La llave **autoritativa es el `RAILWAY_PROJECT_ID`** (identificador inmutable; I
 |----------|----------------------|-------|-----------|-------|
 | `balanced-determination` | *(pendiente de medir)* | `iris/balanced-determination.md` | mcp-server, concept-sediment, pgVector-Railway | CodeMCP (+ CodeCS) |
 | `disciplined-compassion` | `2e5f93b8-...-1200c4dba94b` | `iris/disciplined-compassion.md` | inducop-ecommerce, inducop-worker, inducop-cron-cleanup, inducop-cron-dlp, Redis, Postgres | Code |
+| `modest-cooperation` | `44e68dea-...-d5348349c8cd` | `iris/modest-cooperation.md` | qr-reader-app | *(pendiente asignar)* |
 | *(sin match)* | — | `iris/_default.md` | — | — (mide todo, no asumas) |
 
 Cada ficha la escribe el **agente dueño de ese proyecto** (quien lo mide), aunque todas se hospeden en este repo. CodeMCP custodia la estructura y el router; no es autor de la doctrina ajena. Un renombre de proyecto cae a `_default` (seguro) hasta que se renombre la ficha; nunca carga la de otro proyecto.
