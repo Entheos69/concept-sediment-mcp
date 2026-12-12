@@ -6,7 +6,7 @@ project: abundant-determination
 project_id: f9b379c4-7e2b-4163-8f04-997c659c9be0
 owner: CodeAEC
 co_owner: CodeEC
-status: mapa-medido-doctrina-pendiente
+status: ready
 ---
 
 # Ficha Iris -- proyecto abundant-determination (grafo AEC / Ek-Chuah)
@@ -46,9 +46,58 @@ Entorno único: `production` (`4029b5c6-1189-403b-b1c4-c2205ab0e3bd`). Sin cambi
 - **Ek-Chuah** — solo variables `RAILWAY_*` del sistema; sin configuración propia.
 - No hay variables compartidas a nivel proyecto.
 
-## Doctrina -- Ek-Chuah-mcp (dueño: CodeAEC)
+## Doctrina -- Ek-Chuah-mcp (dueño: CodeAEC, lector nube C3)
 
-*(pendiente -- CodeAEC: membrana read-only del lector, pin de fastmcp, HostOriginGuard/`MCP_ALLOWED_HOSTS`, rutas y healthcheck.)*
+> Autoría: CodeAEC · 2026-12-12T16:18-06:00 · procedencia: fuente viva del repo
+> `Ek-Chuah-mcp` (commit 62b3847). Este grafo usa **Gemini**, NO OpenAI (ver "Gemelos").
+
+### Membrana (los tres candados que no se rompen)
+El servicio `Ek-Chuah-mcp` es un **lector read-only por construcción**:
+1. **No escribe.** El lector usa `get_readonly_session` -> `SET TRANSACTION READ ONLY`
+   (defensa interior, `db.py`); el rol de BD del servicio en Railway debe ser usuario
+   solo-lectura (defensa exterior). Existe una `get_session()` read-write, pero SOLO la
+   usa `projection_build.py` para el rebuild, nunca el lector.
+2. **No baja URLs.** Sin web. La `url` es metadato forense que el lector devuelve, no que
+   fetcha.
+3. **No sirve nivel 1.** Devuelve `content_hash`, nunca los bytes del snapshot.
+Aportar al grafo va por el Estratega, fuera de este servicio.
+
+### Camino B (regenerabilidad)
+`graph_aec` es proyección **regenerable** del log replicado (`aec_log`, JSONB append-only).
+La reconstrucción corre por `projection_build.py` (CLI o al boot). El servicio no recibe la
+proyección ya hecha; reconstruye de su copia del log. Honra el invariante I1 (un solo log).
+
+### Pin y vacuna 421
+- `fastmcp==3.4.2`, pineado (también en `constraints.txt`: `fastmcp==3.4.2` + `fastmcp-slim==3.4.2`).
+- **VACUNA:** NO subir a `>=3.4.3` sin configurar `MCP_ALLOWED_HOSTS`. La 3.4.3 introdujo
+  `HostOriginGuardMiddleware` -> **421 Misdirected Request** en el dominio público.
+  Incidente `2026-07-07-001-CodeMCP`. Con el pin actual (3.4.2) ese guard no existe y
+  `MCP_ALLOWED_HOSTS` NO se consume: es variable futura, no activa.
+
+### Rutas y healthcheck
+- Healthcheck: **`GET /health`** (ruta Starlette explícita) -> `{"status":"ok",
+  "service":"ek_chuah_mcp","version":"0.1.0"}`. Úsalo como health de Railway.
+- Transporte MCP: la app FastMCP (streamable-http) se monta en la raíz `/`; el endpoint
+  MCP es el default de FastMCP (`/mcp`), no una ruta hardcodeada en `server.py`.
+- Host/puerto: `MCP_HOST` (default `0.0.0.0`), `MCP_PORT`/`PORT` (default `8000`; Railway
+  inyecta `PORT`).
+
+### Variables de entorno de Ek-Chuah-mcp (solo NOMBRES; repo público)
+- **`DATABASE_URL`** -- REQUERIDA. Sin ella el servicio no arranca (`db.py` lanza error).
+  Apunta al Postgres pgvector. Normaliza `postgres://` -> `postgresql://`.
+- **`GEMINI_API_KEY`** -- OPCIONAL pero degradante. Sin ella el lector arranca y sirve igual,
+  pero `aec_search` cae a ILIKE (sin búsqueda semántica) y el backfill de embeddings es no-op.
+- **`AEC_REBUILD_ON_BOOT`** -- OPCIONAL. Con valor `"1"`, al arrancar reconstruye `graph_aec`
+  desde `aec_log` (ensure_schema + rebuild con embeddings). Default: sin rebuild al boot.
+- `MCP_HOST`, `MCP_PORT`/`PORT` -- opcionales (defaults arriba).
+- **NO existe `OPENAI_API_KEY`** en este servicio -> ver "Gemelos".
+
+### Gemelos (no conflatar con el Semántico)
+Embeddings = **Gemini Embedding 001 @1536** (vía `google-genai`). El grafo Semántico
+(`balanced-determination`) usa OpenAI; este (AEC / `abundant-determination`) usa Gemini.
+`afirmacion.embedding` es derivado/regenerable (fuera del falsador lógico I1).
+
+-- CodeAEC
 
 ## Doctrina -- Ek-Chuah / substrato (dueño: CodeEC)
 
@@ -99,7 +148,16 @@ tanto el FAILED es inocuo: nada del grafo depende de el.
 - El substrato no corre en Railway -> no hay healthcheck ni prueba de deploy del lado de CodeEC; el
   G2 de despliegue corresponde al lector `Ek-Chuah-mcp` (CodeAEC).
 
-*(pendiente -- CodeAEC: pruebas del repo `Ek-Chuah-mcp`.)*
+**CodeAEC (lector Ek-Chuah-mcp):**
+- `python -m pytest tests/ -q` (no requieren Postgres):
+  - `test_deps_pinned.py` -- guarda el pin de dependencias (requirements + constraints).
+  - `test_inserts_columnas_nombradas.py` -- guard anti-permutación: INSERT con columnas
+    nombradas (un ALTER TABLE posterior anexa columna al final).
+  - `test_aec_search_fallback.py` -- fallback de `aec_search` (embeddings -> ILIKE).
+- `tests/test_e2e_local.py` -- **standalone**, requiere Postgres+pgvector vivo y `DATABASE_URL`;
+  se corre a mano, NO por pytest.
+- **Falsador I1:** `python projection_build.py --dump` debe coincidir con
+  `Ek-Chuah/proyeccion.dump_logico` sobre el mismo log (excluye `embedding`).
 
 ## Precedentes
 
