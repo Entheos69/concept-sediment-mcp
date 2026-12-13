@@ -18,6 +18,8 @@ dir. 7), sin copias por repo que driftan, y sin depender de la memoria volátil 
 - `_default.md` -- fallback cuando el proyecto no tiene ficha.
 - `_TEMPLATE.md` -- plantilla para una ficha nueva.
 - `_routes.tsv` -- manifiesto opcional `PROJECT_ID<TAB>ficha` para la llave inmutable por id.
+- `_tools-railway.md` -- referencia on-demand del router: catálogo de tools Railway (la carga Iris bajo demanda, no en el arranque).
+- `_ecosistema.md` -- referencia on-demand del router: roster poli-agente, mediación y los tres grafos.
 - `README.md` -- este instructivo.
 
 Ningún proyecto Railway puede llamarse como estos. El nombre de archivo de una ficha es el
