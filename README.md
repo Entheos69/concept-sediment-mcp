@@ -26,7 +26,7 @@ Diseñado para proveer memoria semántica persistente a agentes AI (Claude Code,
 ├─────────────────────────────────────────────────────────────┤
 │                                                              │
 │  FastMCP + Uvicorn (Python 3.12)                            │
-│  └─> 10 MCP Tools (9 read + 1 write con audit log)          │
+│  └─> 11 MCP Tools (10 read + 1 write con audit log)          │
 │                                                              │
 │  ┌────────────────────┐         ┌──────────────────────┐    │
 │  │  queries.py        │────────>│  PostgreSQL 14+      │    │
@@ -69,6 +69,7 @@ Diseñado para proveer memoria semántica persistente a agentes AI (Claude Code,
 - `cs_get_alerts`
 - `cs_session_open`
 - `cs_audit_thread`
+- `cs_get_discards`
 - `cs_get_audit_log`
 
 **Tools de escritura (con audit log obligatorio):**
@@ -277,6 +278,19 @@ Consulta read-only del audit log de write tools (`mcp_audit_log`). Base operativ
 
 ---
 
+### 11. `cs_get_discards`
+Lista `RelationDiscard`: aristas que el extractor no pudo procesar de inmediato (tipo de relación inválido o target no encontrado). Base operativa de C2e (F47); insumo para Bibliotecario, Mirador y agentes que inspeccionen discordancias estructuradamente.
+
+**Parámetros (todos opcionales):**
+- `reason` (string): `unknown_type` | `target_not_found`
+- `status` (string, default `pending`): `resolution_status` (`pending`, `mapped_to_alias`, `promoted_to_enum`…)
+- `project` (string): filtra por prefijo de `session_id`
+- `limit` (int, default=50, max=200)
+
+**Retorna:** `{discards: [...], summary}`. Cada discard trae el tipo de relación pretendido, origen/target, razón y `discarded_at`. Por default solo `pending` (aristas pendientes de decisión del Guardian).
+
+---
+
 ## 📌 Schema YAML — Relación `interpreted_under` (nueva 2026-05)
 
 `interpreted_under` es el **único caso especial fuera de `RELATION_MAP`**. Sintaxis mínima:
@@ -330,7 +344,7 @@ curl https://mcp-server-production-994a.up.railway.app/health
 
 ```
 concept-sediment-mcp/
-├── server.py              # FastMCP app + Uvicorn server (registra 10 tools)
+├── server.py              # FastMCP app + Uvicorn server (registra 11 tools)
 ├── queries.py             # SQL queries para 5 read tools del grafo
 ├── humandato_queries.py   # Alertas inmunológicas (VCM) — read tools
 ├── write_queries.py       # SQL para write tools (cs_record_*)
@@ -437,6 +451,9 @@ LIMIT 10;
 ---
 
 ## 📝 Changelog
+
+### 2026-12-13
+- **Doc fix:** inventario de tools corregido de 10 a 11 (faltaba `cs_get_discards`, presente en la superficie viva desde F47). Añadida su ficha (sección 11) y sincronizados los conteos en arquitectura y estructura.
 
 ### 2026-03-30
 - **Fix:** Búsquedas por embedding con `CAST(:vec AS vector)` en lugar de `:vec::vector` (compatibilidad SQLAlchemy + PostgreSQL)
