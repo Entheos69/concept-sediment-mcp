@@ -107,6 +107,10 @@ VCM_DIRECTIVES_FALLBACK = [
     # Estas dos faltaban aqui (gemelo divergente, detectado 2026-07-14).
     # Texto copiado LITERAL de concept-sediment/graph/humandato_queries.py:
     # no re-redactar — convergen en fuente unica (tabla vcm_directive).
+    # Re-sincronizado 2026-12-17 (CodeMCP): el min_weight de "name es
+    # identificador" habia vuelto a driftear a 2.0 aqui contra 1.0 del gemelo
+    # Django (bajado el 2026-07-14 al re-sedimentarse como principle). Re-
+    # literalizado a 1.0. Guard: test_vcm_fallback_sync.py.
     {
         "name": "name es identificador",
         "scope": "global",
@@ -119,11 +123,18 @@ VCM_DIRECTIVES_FALLBACK = [
             "sinonimos via RelationAlias); 'related' exige notes per-relation. "
             "Validar con 'python manage.py lint_sessions <yaml>' ANTES de cerrar."
         ),
-        "min_weight": 2.0,
+        "min_weight": 1.0,
         "failure_history": (
             "name>200 reventaba extract_concepts (StringDataRightTruncation): "
-            "3 YAMLs seguidos 2026-06-05/06. min_weight alto (2.0=banda protegida) "
-            "por decay acelerado no resuelto: el regano persiste hasta consolidar."
+            "3 YAMLs seguidos 2026-06-05/06. min_weight fue 2.0 (banda protegida) "
+            "mientras la directiva vivia como `event` y el decay se la comia: el "
+            "umbral alto era una defensa CONTRA el decay. Bajado a 1.0 el "
+            "2026-07-14 (colapso Guardian) porque la directiva se re-sedimento "
+            "como `principle` (knowledge/name-es-identificador.yaml) y un "
+            "principio NO decae: la defensa ya no la compra el umbral, la da el "
+            "tipo del concepto. La alternativa -- fabricar ocurrencias hasta "
+            "empujar el peso a 2.0 -- seria inventar menciones para satisfacer un "
+            "medidor de menciones (el proxy defectuoso del ADR-001)."
         ),
     },
     {
