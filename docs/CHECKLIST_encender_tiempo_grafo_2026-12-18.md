@@ -26,6 +26,8 @@ ingestion) + la **mesa como grano**. NO es Argos (RFC hermano, intake/triaje, ya
 - [x] **F0 — Gate §9 (Guardian).** RFC sellado 9/9, LISTO-PARA-PROMOCION. (Falta solo el "promover" formal explicito si se quiere.)
 - [x] **F1 — Shadow tatuaje + tasa de huerfanos (CodeCS).** 2026-12-18, read-only. Valido D5 (la mesa se siembra por tatuaje, no por clustering).
 - [x] **F1.5a — Sincronizar gemelo `humandato_queries` min_weight** (commit 9c682db).
+- [x] **C2 (CodeMCP) — Tabla "que fecha expone cada `cs_*`"** (commit cabbc2b, `docs/TABLA_FECHA_POR_TOOL_cs_2026-12-17.md`). Pre-requisito de F2, HECHO. Hallazgo que cambia el marco: **`last_seen_at` YA es tiempo de ingestion** -> los tools de `last_seen` NO cambian con el ancla; los UNICOS a vigilar son `cs_get_concept_graph` (recent_occurrences) y `cs_get_domain_summary`, que ordenan/exponen `session_date` (autoral).
+- [x] **Diseno rebanada F3/F4 (CodeMCP)** (commit 7b1521c, `docs/DISENO_rebanada_cs_mesa_F3-F4_2026-12-17.md`). Contrato cs_* de la mesa cerrado (co-firma pendiente). **NO implementable hasta F2** (depende de la entidad `Mesa` + membresia).
 
 ## Falta (nada de esto ha corrido; camino critico F2 -> F3 -> F6)
 
@@ -33,7 +35,7 @@ ingestion) + la **mesa como grano**. NO es Argos (RFC hermano, intake/triaje, ya
   - Fila `Mesa` + membresia explicita concepto<->mesa + leer `mesa:` en el extractor (D5).
   - Reloj `active<->dormant` pasa a **dias-grafo anclados en ingestion**, `is_test=FALSE` propagado.
   - Flag/shadow como el padre: **default = comportamiento actual byte-identico**.
-  - Pre-requisito **C2 (CodeMCP):** entregable "que fecha expone cada `cs_*`" ANTES de tocar el ancla.
+  - Pre-requisito **C2 (CodeMCP): HECHO** (cabbc2b) — ver seccion "Hecho". El ancla a mover es la del DECAY (CodeCS); los tools de `last_seen_at` ya convergen.
   - Campo autor humano (D4) **diferido** post-MVP.
   - GATE **G3**: migracion de la tabla/columnas nuevas = Guardian (BD Railway viva, irreversible).
 
@@ -41,13 +43,13 @@ ingestion) + la **mesa como grano**. NO es Argos (RFC hermano, intake/triaje, ya
   - Saca el **tiempo** del archivado (`models.py`, CodeCS).
   - **CodeMCP MODIFICA (no solo valida):** adapta fracturas al nuevo `status` + narrativa de
     `cs_get_alerts`, en **AMBAS copias del gemelo** `humandato_queries.py` (Django + MCP).
-  - GATE **sincronizacion §7.10** (el gemelo no debe driftear entre repos).
+  - GATE **sincronizacion §7.10** (el gemelo no debe driftear entre repos). Baseline de sync = F1.5a (ambas constantes a 1.0, HECHA 9c682db); el protocolo de re-chequeo de fracturas esta DISENADO en 7b1521c §F3 (impl tras F2).
   - GATE **pre-deploy MCP / P-MTV** para desplegar esa superficie.
 
 - [ ] **F4 — Ficha de reinicio + vista por usuario (CodeCS genera + CodeMCP sirve).**
-  - Rebanada MCP: mesa activa + puntero + ficha por `cs_get_session_context` extendido (grano A3),
-    propuesta-de-retomar por **recencia+solape**; **`include_archived` (D8)** en `cs_search` (CodeMCP, pendiente).
+  - **Diseno de la rebanada HECHO** (7b1521c): `cs_get_session_context` gana `table` (aditivo); modo 1 punteros, modo 2 ficha; ranking recencia+solape; `include_archived` (D8) en `cs_search`. **Implementacion bloqueada por F2** (no hay entidad `Mesa` que leer).
   - Se **acopla con la F4 de Argos** (pre-propuesta de `mesa:`, contrato ya entregado).
+  - *Unica pieza posiblemente adelantable sin F2:* `include_archived` en `cs_search` (los archived existen hoy; el parametro es aditivo). Reordenar F4 asi requiere tu visto.
 
 - [ ] **F5 — G2 del axioma (CodeCS).** Tests end-to-end: pausa (hueco dia-grafo -> no decae),
   ingesta asincrona (ancla en ingestion), smoke (`is_test=TRUE` no cuenta), archive por
