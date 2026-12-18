@@ -1,0 +1,80 @@
+# CHECKLIST — Encender tiempo-grafo (del §10 del RFC mesa)
+
+**Fecha:** 2026-12-18 · **Autor:** CodeMCP (Claude Opus 4.8) · **A peticion del Guardian.**
+**Fuente:** `concept-sediment/RFC_mesa_de_trabajo_tiempo_grafo.md` §10 (plan F0-F7) + invariantes.
+**Pregunta que responde:** "¿esta en funcionamiento tiempo-grafo?" -> NO. Esto es lo que falta.
+
+---
+
+## Que es tiempo-grafo (para no confundirlo)
+
+La **unidad dia-grafo** (reemplaza "reciente"=calendario; colapsa rafagas, ancla en
+ingestion) + la **mesa como grano**. NO es Argos (RFC hermano, intake/triaje, ya vivo).
+
+**Estado verificado en codigo (2026-12-18):**
+- Entidad `Mesa`/`Table`: NO existe en `concept-sediment/graph/models.py`, sin migracion.
+- `config/settings.py:141`: `CS_DECAY_CLOCK = os.environ.get("CS_DECAY_CLOCK", "calendar")`.
+  Opciones solo `calendar` | `sessions` (reloj del RFC padre); "dia-grafo" **ni existe como opcion**.
+- Prod corre el default `calendar`. El flip (F6) nunca ocurrio.
+- Hecho del plan: solo F1 (shadow, read-only). RFC sellado 9/9 LISTO-PARA-PROMOCION
+  (promocion != operacion).
+
+---
+
+## Hecho
+
+- [x] **F0 — Gate §9 (Guardian).** RFC sellado 9/9, LISTO-PARA-PROMOCION. (Falta solo el "promover" formal explicito si se quiere.)
+- [x] **F1 — Shadow tatuaje + tasa de huerfanos (CodeCS).** 2026-12-18, read-only. Valido D5 (la mesa se siembra por tatuaje, no por clustering).
+- [x] **F1.5a — Sincronizar gemelo `humandato_queries` min_weight** (commit 9c682db).
+
+## Falta (nada de esto ha corrido; camino critico F2 -> F3 -> F6)
+
+- [ ] **F2 — Entidad `Mesa`/`Table` + ancla de liveness en ingestion (CodeCS).**
+  - Fila `Mesa` + membresia explicita concepto<->mesa + leer `mesa:` en el extractor (D5).
+  - Reloj `active<->dormant` pasa a **dias-grafo anclados en ingestion**, `is_test=FALSE` propagado.
+  - Flag/shadow como el padre: **default = comportamiento actual byte-identico**.
+  - Pre-requisito **C2 (CodeMCP):** entregable "que fecha expone cada `cs_*`" ANTES de tocar el ancla.
+  - Campo autor humano (D4) **diferido** post-MVP.
+  - GATE **G3**: migracion de la tabla/columnas nuevas = Guardian (BD Railway viva, irreversible).
+
+- [ ] **F3 — Gate de archivado por (a) genealogia / (b) supersesion / (c) backstop (CodeCS motor + CodeMCP superficie).**
+  - Saca el **tiempo** del archivado (`models.py`, CodeCS).
+  - **CodeMCP MODIFICA (no solo valida):** adapta fracturas al nuevo `status` + narrativa de
+    `cs_get_alerts`, en **AMBAS copias del gemelo** `humandato_queries.py` (Django + MCP).
+  - GATE **sincronizacion §7.10** (el gemelo no debe driftear entre repos).
+  - GATE **pre-deploy MCP / P-MTV** para desplegar esa superficie.
+
+- [ ] **F4 — Ficha de reinicio + vista por usuario (CodeCS genera + CodeMCP sirve).**
+  - Rebanada MCP: mesa activa + puntero + ficha por `cs_get_session_context` extendido (grano A3),
+    propuesta-de-retomar por **recencia+solape**; **`include_archived` (D8)** en `cs_search` (CodeMCP, pendiente).
+  - Se **acopla con la F4 de Argos** (pre-propuesta de `mesa:`, contrato ya entregado).
+
+- [ ] **F5 — G2 del axioma (CodeCS).** Tests end-to-end: pausa (hueco dia-grafo -> no decae),
+  ingesta asincrona (ancla en ingestion), smoke (`is_test=TRUE` no cuenta), archive por
+  obsolescencia/abandono/backstop. **Verificar el CONTEO, no el veredicto.**
+
+- [ ] **F6 — Flip durable (Guardian via Iris). EL UNICO PASO QUE LO ENCIENDE.**
+  - GATE **orden obligatorio C4** (BD compartida): **migracion Django (G3) -> deploy MCP alineado -> flip del env**.
+    El MCP no se reinicia solo; si la migracion aterriza antes que su deploy, sus SELECT leen estados
+    que no entiende.
+  - **Pre-push P-MTV**; `railway status --json` antes de operar DB.
+
+- [ ] **F7 — Reescribir I4 + ADR + sedimentar principle (CodeCS).**
+
+- [ ] **F1.5b — Borrar constantes gemelas (CodeCS+CodeMCP)** POST-asentamiento F2/F6
+  (quitar fallback-silencio + senal de degradacion `[WARN]` + contrafactual tabla-vacia).
+
+---
+
+## Lectura corta
+
+Todo lo previo a F6 corre con **flag/shadow en default byte-identico**: el comportamiento vivo
+NO cambia hasta el flip de F6. Tres candados que no se saltan:
+- **G3** — migraciones (mano del Guardian, BD viva irreversible).
+- **§7.10** — sincronia del gemelo `humandato_queries` en los dos repos.
+- **C4** — orden migracion -> deploy -> flip.
+
+**Reparto:** motor (F2/F3/F5/F7) = CodeCS. Superficie (C2, fracturas/alertas al nuevo status en F3,
+rebanada `include_archived`+ficha/MTV en F4) = CodeMCP. El flip (F6) = Guardian.
+
+*Companero del RFC `concept-sediment/RFC_mesa_de_trabajo_tiempo_grafo.md`. Foto del estado al 2026-12-18.*
