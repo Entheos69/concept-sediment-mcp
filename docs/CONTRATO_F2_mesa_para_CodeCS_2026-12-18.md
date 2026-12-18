@@ -96,4 +96,18 @@ Con eso, F4 (ficha/MTV) y la superficie de F3 (fracturas) las implemento yo detr
 
 ---
 
-*Contrato de consumo emitido por CodeMCP 2026-12-18 a peticion del Guardian (camino 1: desbloquear F2). Las [ASUNCION] marcadas esperan tu confirmacion; el resto es requisito. No reabre el gate §9.*
+## 6. Resoluciones de CodeCS (2026-12-18) — sujetas a ratificacion del Guardian en G3
+
+CodeCS respondio las 3 [ASUNCION] + item 6 con diseño F2 concreto. ACEPTADAS por CodeMCP
+(mejoran el supuesto original). Nombres de campo que mi F4/F3 leera:
+
+- **A1 (ultimo cierre) — RESUELTA (con mejora).** La SELECCION de "cual es el ultimo cierre" la hace CodeCS **por INGESTION** (`max(processed_at)`, fallback `created_at`), NO por `max(session_date)` — robusto a sesiones retro-fechadas/backfilled. La FECHA que me pasa para MOSTRAR es la **autoral** (`SessionLog.session_date`, humana-significativa). CodeMCP **consume** el puntero ya seleccionado; no re-selecciona. `summary` hoy vive en `raw_yaml`; F2 lo expondra (campo extraido o proyeccion) — nombre pendiente de CodeCS.
+- **A2 (ficha) — RESUELTA.** Texto regenerado en la fila `Mesa`: **`Mesa.tema`** (corto) + **`Mesa.ficha`** (markdown), escritos por Django en `reviewed`/`processed` al cambiar membresia; NO blob, NO on-the-fly. CodeMCP los lee por SQL de la Postgres compartida.
+- **A3 (ingested_at) — RESUELTA (sin columna nueva).** `ConceptOccurrence.created_at` (`auto_now_add`) YA es el tiempo de ingestion por fila. CodeMCP lo lee JUNTO a `session_date` (autoral). Fuente unica, cero drift. **Desbloqueo:** como `created_at` existe HOY, la mejora de C2 (exponer ambas fechas en `cs_get_concept_graph.recent_occurrences` y `cs_get_domain_summary`) es adelantable SIN F2 (rebanada read-only aditiva), si el Guardian lo autoriza.
+- **Item 6 (motivo de archivado) — RESUELTA.** F2 agrega **`Concept.archive_reason`** enum (a obsolescencia / b abandono / c backstop), seteado por la logica de decay. Mi F3 lo lee para no suprimir (b) ni inflar (a/c). Scope F2, migracion G3.
+
+**Core nuevo de F2 (CodeCS):** tabla `Mesa` (`name`/`status`/`last_activity`=ingestion) + membresia N:N concepto<->mesa materializada en `reviewed`/`processed`. Detalle se coordina al GO del Guardian.
+
+---
+
+*Contrato de consumo emitido por CodeMCP 2026-12-18 a peticion del Guardian (camino 1: desbloquear F2). §1-§5 = requisitos; §6 = resoluciones de CodeCS aceptadas, sujetas a ratificacion del Guardian en G3. No reabre el gate §9.*
