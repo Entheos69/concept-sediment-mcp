@@ -591,6 +591,94 @@ class AuditThreadInput(BaseModel):
     )
 
 
+def _thread_coverage(concepts: list, project: Optional[str], include_graph: bool) -> dict:
+    """Compone la cobertura de un hilo (presencia + trayectoria por concepto).
+
+    Fuente UNICA de logica para `cs_audit_thread` (tool MCP) y `/argos/v1/thread`
+    (El Torno). Devuelve el dict estructurado; el caller decide serializacion y
+    scoping: la tool NO filtra, El Torno aplica la allowlist propia de Argos.
+    """
+    coverage = []
+    by_status = {
+        "active": 0,
+        "dormant": 0,
+        "archived": 0,
+        "no_encontrado": 0,
+    }
+
+    for concept_name in concepts:
+        results = search_concepts_by_text(
+            query=concept_name,
+            project=project,
+            limit=3,
+        )
+
+        if not results:
+            coverage.append({
+                "thread_name": concept_name,
+                "status": "no_encontrado",
+                "matches": [],
+            })
+            by_status["no_encontrado"] += 1
+            continue
+
+        top = results[0]
+        entry = {
+            "thread_name": concept_name,
+            "matched_concept": top["name"],
+            "status": top["status"],
+            "weight": top["weight"],
+            "type": top["type"],
+            "domains": top["domains"],
+            "last_seen": top.get("last_seen"),
+            "alt_matches": [r["name"] for r in results[1:]],
+        }
+        by_status[top["status"]] = by_status.get(top["status"], 0) + 1
+
+        if include_graph:
+            graph_data = get_concept_with_relations(
+                concept_name=top["name"],
+                depth=1,
+            )
+            if graph_data:
+                out = graph_data["outgoing_relations"]
+                inc = graph_data["incoming_relations"]
+                occ = graph_data["recent_occurrences"]
+
+                entry["outgoing_relations"] = out[:5]
+                entry["incoming_relations"] = inc[:5]
+                entry["recent_occurrences"] = occ[:3]
+
+                # Esta es la logica que MIDE cobertura: recortar su propia
+                # medicion sin declararlo la volvia complice del hueco que
+                # busca (H4). Un concepto con 12 relaciones se reportaba con 5,
+                # en silencio.
+                entry["relations_totals"] = {
+                    "outgoing_total": len(out),
+                    "outgoing_shown": len(entry["outgoing_relations"]),
+                    "incoming_total": len(inc),
+                    "incoming_shown": len(entry["incoming_relations"]),
+                    "occurrences_shown": len(entry["recent_occurrences"]),
+                }
+                if len(out) > 5 or len(inc) > 5:
+                    entry["relations_note"] = (
+                        "Listado recortado a 5 por sentido. Usa cs_get_concept_graph "
+                        "para el grafo local completo."
+                    )
+
+        coverage.append(entry)
+
+    return {
+        "summary": {
+            "total_thread_items": len(concepts),
+            "found_in_graph": len(concepts) - by_status["no_encontrado"],
+            "missing_from_graph": by_status["no_encontrado"],
+            "by_status": by_status,
+        },
+        "coverage": coverage,
+    }
+
+
 @mcp.tool(
     name="cs_audit_thread",
     annotations={
@@ -617,84 +705,12 @@ def cs_audit_thread(params: AuditThreadInput) -> str:
     el hilo, solo verifica la presencia y trayectoria de lo que se pide.
     No toma decisiones metodológicas: solo compone tools existentes.
     """
-    coverage = []
-    by_status = {
-        "active": 0,
-        "dormant": 0,
-        "archived": 0,
-        "no_encontrado": 0,
-    }
-
-    for concept_name in params.concepts:
-        results = search_concepts_by_text(
-            query=concept_name,
-            project=params.project,
-            limit=3,
-        )
-
-        if not results:
-            coverage.append({
-                "thread_name": concept_name,
-                "status": "no_encontrado",
-                "matches": [],
-            })
-            by_status["no_encontrado"] += 1
-            continue
-
-        top = results[0]
-        entry = {
-            "thread_name": concept_name,
-            "matched_concept": top["name"],
-            "status": top["status"],
-            "weight": top["weight"],
-            "type": top["type"],
-            "domains": top["domains"],
-            "last_seen": top.get("last_seen"),
-            "alt_matches": [r["name"] for r in results[1:]],
-        }
-        by_status[top["status"]] = by_status.get(top["status"], 0) + 1
-
-        if params.include_graph:
-            graph_data = get_concept_with_relations(
-                concept_name=top["name"],
-                depth=1,
-            )
-            if graph_data:
-                out = graph_data["outgoing_relations"]
-                inc = graph_data["incoming_relations"]
-                occ = graph_data["recent_occurrences"]
-
-                entry["outgoing_relations"] = out[:5]
-                entry["incoming_relations"] = inc[:5]
-                entry["recent_occurrences"] = occ[:3]
-
-                # Esta es la tool que MIDE cobertura: recortar su propia medicion
-                # sin declararlo la volvia complice del hueco que busca (H4).
-                # Un concepto con 12 relaciones se reportaba con 5, en silencio.
-                entry["relations_totals"] = {
-                    "outgoing_total": len(out),
-                    "outgoing_shown": len(entry["outgoing_relations"]),
-                    "incoming_total": len(inc),
-                    "incoming_shown": len(entry["incoming_relations"]),
-                    "occurrences_shown": len(entry["recent_occurrences"]),
-                }
-                if len(out) > 5 or len(inc) > 5:
-                    entry["relations_note"] = (
-                        "Listado recortado a 5 por sentido. Usa cs_get_concept_graph "
-                        "para el grafo local completo."
-                    )
-
-        coverage.append(entry)
-
-    return json.dumps({
-        "summary": {
-            "total_thread_items": len(params.concepts),
-            "found_in_graph": len(params.concepts) - by_status["no_encontrado"],
-            "missing_from_graph": by_status["no_encontrado"],
-            "by_status": by_status,
-        },
-        "coverage": coverage,
-    }, ensure_ascii=False, indent=2, default=str)
+    return json.dumps(
+        _thread_coverage(params.concepts, params.project, params.include_graph),
+        ensure_ascii=False,
+        indent=2,
+        default=str,
+    )
 
 
 # ════════════════════════════════════════════════════════════════
@@ -924,15 +940,19 @@ BFF_ALLOWED_DOMAINS = frozenset({
 BFF_CANDIDATE_LIMIT = 50
 
 
-def _bff_token_ok(auth_header: Optional[str]):
-    """Verifica el bearer contra BFF_BEARER_TOKEN (leido por request, no al import).
+def _bff_token_ok(auth_header: Optional[str], env_var: str = "BFF_BEARER_TOKEN"):
+    """Verifica el bearer contra `env_var` (leido por request, no al import).
+
+    `env_var` permite que una segunda superficie (Argos, `ARGOS_BEARER_TOKEN`)
+    reuse exactamente esta logica con su PROPIO secreto, sin duplicar el
+    chequeo en tiempo constante. El default preserva el comportamiento del Hub.
 
     Returns:
         None  -> el server NO esta configurado (sin token) -> fail-closed (503)
         False -> token ausente o invalido (401)
         True  -> autorizado
     """
-    expected = os.environ.get("BFF_BEARER_TOKEN", "").strip()
+    expected = os.environ.get(env_var, "").strip()
     if not expected:
         return None
     if not auth_header or not auth_header.startswith("Bearer "):
@@ -979,12 +999,16 @@ def _bff_search_payload(query: str, limit: int) -> dict:
     return payload
 
 
-async def _bff_guard(request):
-    """Devuelve una JSONResponse de rechazo, o None si el request esta autorizado."""
-    auth = _bff_token_ok(request.headers.get("Authorization"))
+async def _bff_guard(request, env_var: str = "BFF_BEARER_TOKEN", service: str = "BFF"):
+    """Devuelve una JSONResponse de rechazo, o None si el request esta autorizado.
+
+    `env_var`/`service` permiten reusar el guard fail-closed para la superficie
+    Argos (bearer y etiqueta propios). Mismo contrato: None=503, False=401.
+    """
+    auth = _bff_token_ok(request.headers.get("Authorization"), env_var)
     if auth is None:
         return JSONResponse(
-            {"error": "BFF no configurado en el servidor"}, status_code=503
+            {"error": f"{service} no configurado en el servidor"}, status_code=503
         )
     if not auth:
         return JSONResponse({"error": "no autorizado"}, status_code=401)
@@ -1051,6 +1075,148 @@ async def bff_graph(request):
     return JSONResponse(data)
 
 
+# ════════════════════════════════════════════════════════════════
+# SUPERFICIE ARGOS (REST read-only) — intake/triaje (RFC Argos, F2)
+# ════════════════════════════════════════════════════════════════
+# Contrato: RFC_intake_triaje_preproceso.md §1.4.1 (CodeMCP, Guardian
+# 2026-12-17). Argos (arnes de pre-proceso, NO confiable) consume El Torno
+# read-only para triar YAMLs entrantes; NUNCA /mcp (ahi vive el write tool
+# cs_record_measurement y romperia el enforcement).
+#
+# POR QUE SUPERFICIE SEPARADA (decision Guardian 2026-12-18): es CONSECUENCIA
+# de la estrategia fail-closed, no preferencia. thread/alerts exponen senal
+# interna mas rica (hilo completo, vacunas VCM, fracturas) que el search/graph
+# de cara al colaborador del Hub. Bearer y allowlist PROPIOS aislan: una fuga
+# del bearer del Hub NO alcanza la superficie de triaje, y viceversa.
+#   - Bearer propio: ARGOS_BEARER_TOKEN (fail-closed; sin el, 503).
+#   - El Hub BFF (S209, 6 dominios) NO se toca: ARGOS_ALLOWED_DOMAINS es una
+#     frozenset SEPARADA (hoy misma semilla, para poder driftear independiente).
+#   - /argos/v1/thread: filtra por la allowlist Argos y DECLARA out_of_scope
+#     (no cegar en silencio — misma leccion H4 de _thread_coverage).
+#   - /argos/v1/alerts: SIN filtrar (decision Guardian 2026-12-18). Las alertas
+#     son senal de SISTEMA (vacunas/fracturas/aristas), no contenido de dominio;
+#     el aislamiento lo da el bearer/ruta aparte, no una allowlist de dominios.
+
+# Allowlist propia de Argos. SEPARADA de BFF_ALLOWED_DOMAINS a proposito:
+# el objetivo (RFC §1.4.1) es que crezca con el alta de proyecto/mesa, pero esa
+# ceremonia no existe en codigo (caveat CodeCS 2026-12-17) -> interim EXPLICITA,
+# default-deny, semilla = los dominios activos de hoy. Crecerla es un edit con
+# code review, nunca drift via env.
+ARGOS_ALLOWED_DOMAINS = frozenset({
+    "business_logic",
+    "customer_intel",
+    "documentation",
+    "ux_patterns",
+    "workflow_protocols",
+    "user_communication",
+})
+
+
+class _SafeJSONResponse(JSONResponse):
+    """JSONResponse tolerante a datetimes/UUID (default=str).
+
+    get_all_alerts / _thread_coverage pueden traer tipos no-JSON nativos segun
+    el backend; esto evita un 500 por serializacion en la superficie Argos.
+    """
+
+    def render(self, content) -> bytes:
+        return json.dumps(
+            content, ensure_ascii=False, default=str
+        ).encode("utf-8")
+
+
+def _in_argos_scope(domains: Optional[list]) -> bool:
+    """True si algun dominio del concepto intersecta la allowlist de Argos."""
+    return any(d in ARGOS_ALLOWED_DOMAINS for d in (domains or []))
+
+
+async def argos_thread(request):
+    """POST /argos/v1/thread — respalda cs_audit_thread, scoped a Argos.
+
+    Filtra la cobertura por ARGOS_ALLOWED_DOMAINS y reporta out_of_scope para
+    no cegar al triaje en silencio. Los no_encontrado NO son out_of_scope
+    (ausencia legitima, no recorte de scope).
+    """
+    rejected = await _bff_guard(request, env_var="ARGOS_BEARER_TOKEN", service="Argos")
+    if rejected is not None:
+        return rejected
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"error": "JSON invalido"}, status_code=400)
+    concepts = body.get("concepts") if isinstance(body, dict) else None
+    if not isinstance(concepts, list) or not (1 <= len(concepts) <= 20):
+        return JSONResponse(
+            {"error": "campo 'concepts' requerido (lista de 1-20)"}, status_code=400
+        )
+    if not all(isinstance(c, str) and c.strip() for c in concepts):
+        return JSONResponse(
+            {"error": "cada item de 'concepts' debe ser texto no vacio"},
+            status_code=400,
+        )
+    project = (body.get("project") or None)
+    include_graph = body.get("include_graph", True)
+    if not isinstance(include_graph, bool):
+        return JSONResponse(
+            {"error": "campo 'include_graph' debe ser booleano"}, status_code=400
+        )
+    try:
+        full = _thread_coverage(concepts, project, include_graph)
+    except Exception:  # noqa: BLE001
+        logging.exception("argos_thread backend fallo")
+        return JSONResponse({"error": "backend no disponible"}, status_code=503)
+
+    kept = []
+    out_of_scope = 0
+    for entry in full["coverage"]:
+        if entry["status"] == "no_encontrado" or _in_argos_scope(entry.get("domains")):
+            kept.append(entry)
+        else:
+            out_of_scope += 1
+
+    by_status = {"active": 0, "dormant": 0, "archived": 0, "no_encontrado": 0}
+    for entry in kept:
+        by_status[entry["status"]] = by_status.get(entry["status"], 0) + 1
+
+    payload = {
+        "summary": {
+            "total_thread_items": len(concepts),
+            "found_in_scope": len(kept) - by_status["no_encontrado"],
+            "missing_from_graph": by_status["no_encontrado"],
+            "out_of_scope": out_of_scope,
+            "by_status": by_status,
+        },
+        "coverage": kept,
+    }
+    return _SafeJSONResponse(payload)
+
+
+async def argos_alerts(request):
+    """POST /argos/v1/alerts — respalda cs_get_alerts, SIN filtrar por dominio.
+
+    Devuelve el dict estructurado de get_all_alerts (fracturas/vacunas/aristas
+    pending) para consumo programatico del triaje. El aislamiento lo da el
+    bearer propio, no una allowlist (decision Guardian 2026-12-18).
+    """
+    rejected = await _bff_guard(request, env_var="ARGOS_BEARER_TOKEN", service="Argos")
+    if rejected is not None:
+        return rejected
+    # Body opcional: {"project": "..."} o vacio.
+    project = None
+    try:
+        body = await request.json()
+        if isinstance(body, dict):
+            project = body.get("project") or None
+    except Exception:  # noqa: BLE001
+        project = None  # sin body -> todas las alertas
+    try:
+        data = get_all_alerts(project=project)
+    except Exception:  # noqa: BLE001
+        logging.exception("argos_alerts backend fallo")
+        return JSONResponse({"error": "backend no disponible"}, status_code=503)
+    return _SafeJSONResponse(data)
+
+
 mcp_http = mcp.http_app(
     allowed_hosts=MCP_ALLOWED_HOSTS,
     allowed_origins=MCP_ALLOWED_ORIGINS or None,
@@ -1061,6 +1227,8 @@ app = Starlette(
         Route("/health", health),
         Route("/bff/v1/search", bff_search, methods=["POST"]),
         Route("/bff/v1/graph", bff_graph, methods=["POST"]),
+        Route("/argos/v1/thread", argos_thread, methods=["POST"]),
+        Route("/argos/v1/alerts", argos_alerts, methods=["POST"]),
     ],
     lifespan=mcp_http.lifespan,
 )

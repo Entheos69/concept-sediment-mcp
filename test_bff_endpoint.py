@@ -220,6 +220,160 @@ def test_http_graph_happy_200(monkeypatch):
     print("[OK] HTTP 200 grafo happy path")
 
 
+# ═══════════════════════ SUPERFICIE ARGOS (RFC F2) ═══════════════════════
+# thread (scoped a ARGOS_ALLOWED_DOMAINS, declara out_of_scope) + alerts (SIN
+# filtrar). Bearer propio ARGOS_BEARER_TOKEN, aislado del Hub.
+
+# 'electronica_potencia' esta FUERA de la allowlist de Argos a proposito.
+THREAD_MAP = {
+    "en-scope": [{
+        "name": "doc concept", "status": "active", "weight": 1.0,
+        "type": "principle", "domains": ["documentation"], "last_seen": "2026-12-01",
+    }],
+    "fuera-scope": [{
+        "name": "elec concept", "status": "active", "weight": 1.0,
+        "type": "event", "domains": ["electronica_potencia"], "last_seen": "2026-12-01",
+    }],
+    "ausente": [],
+}
+
+
+def _fake_thread_search(mapping):
+    def inner(query, project=None, limit=3):
+        return list(mapping.get(query, []))
+    return inner
+
+
+FAKE_ALERTS = {
+    # Fractura en un dominio FUERA de la allowlist de Argos: contrafactual de
+    # "sin filtrar" -- si algo filtrara por dominio, esta fractura desapareceria.
+    "fractures": {
+        "criticas": [{"name": "fract elec", "domains": ["electronica_potencia"]}],
+        "moderadas": [], "bajas": [], "total": 1,
+    },
+    "missing_vaccines": [{"directive": "X", "severity": "critical"}],
+    "relation_discards": {"total_pending": 0},
+    "concepts_no_domains": [],
+    "summary": {"fractures_count": 1},
+}
+
+
+# ──────────────────────── AUTH (bearer propio) ────────────────────────
+
+def test_argos_fail_closed_sin_token(monkeypatch):
+    """Sin ARGOS_BEARER_TOKEN, Argos NO sirve (503). Nunca abierto."""
+    monkeypatch.delenv("ARGOS_BEARER_TOKEN", raising=False)
+    r = _client().post("/argos/v1/alerts", json={},
+                       headers={"Authorization": "Bearer loquesea"})
+    assert r.status_code == 503, f"esperaba 503, dio {r.status_code}"
+    print("[OK] argos fail-closed sin ARGOS_BEARER_TOKEN")
+
+
+def test_argos_independiente_del_bearer_del_hub(monkeypatch):
+    """El Hub configurado NO configura Argos: secretos separados, fail-closed."""
+    monkeypatch.setenv("BFF_BEARER_TOKEN", TOKEN)
+    monkeypatch.delenv("ARGOS_BEARER_TOKEN", raising=False)
+    r = _client().post("/argos/v1/thread", json={"concepts": ["x"]},
+                       headers={"Authorization": f"Bearer {TOKEN}"})
+    assert r.status_code == 503, (
+        f"Argos sin su token debe fallar-cerrado aunque el Hub lo tenga; dio {r.status_code}"
+    )
+    print("[OK] argos independiente del bearer del Hub (fail-closed)")
+
+
+def test_argos_rechaza_el_token_del_hub(monkeypatch):
+    """Con ambos configurados distintos, el token del Hub NO autoriza Argos."""
+    monkeypatch.setenv("BFF_BEARER_TOKEN", "hub-token-0123456789abcdef")
+    monkeypatch.setenv("ARGOS_BEARER_TOKEN", "argos-token-fedcba9876543210")
+    r = _client().post("/argos/v1/alerts", json={},
+                       headers={"Authorization": "Bearer hub-token-0123456789abcdef"})
+    assert r.status_code == 401, (
+        f"el token del Hub NO debe autorizar Argos; dio {r.status_code}"
+    )
+    print("[OK] argos rechaza el token del Hub (aislamiento de secretos)")
+
+
+def test_argos_bearer_malo_401(monkeypatch):
+    monkeypatch.setenv("ARGOS_BEARER_TOKEN", TOKEN)
+    r = _client().post("/argos/v1/alerts", json={},
+                       headers={"Authorization": "Bearer nope"})
+    assert r.status_code == 401, f"esperaba 401, dio {r.status_code}"
+    print("[OK] argos 401 con bearer invalido")
+
+
+# ──────────────────────── allowlist separada ────────────────────────
+
+def test_argos_allowlist_separada_del_hub():
+    """Objeto SEPARADO de BFF_ALLOWED_DOMAINS (puede driftear), mismos 6 hoy."""
+    assert server.ARGOS_ALLOWED_DOMAINS is not server.BFF_ALLOWED_DOMAINS, (
+        "deben ser frozensets distintas, no el mismo objeto"
+    )
+    esperado = {
+        "business_logic", "customer_intel", "documentation",
+        "ux_patterns", "workflow_protocols", "user_communication",
+    }
+    assert set(server.ARGOS_ALLOWED_DOMAINS) == esperado, (
+        f"semilla de allowlist Argos drifteo: {set(server.ARGOS_ALLOWED_DOMAINS) ^ esperado}"
+    )
+    print("[OK] argos allowlist separada del Hub (semilla = 6 activos)")
+
+
+# ──────────────────────── /argos/v1/thread ────────────────────────
+
+def test_argos_thread_scope_declara_out_of_scope(monkeypatch):
+    """In-scope se queda; fuera-scope NO fuga y cuenta en out_of_scope;
+    no_encontrado se preserva (ausencia legitima, no recorte)."""
+    monkeypatch.setenv("ARGOS_BEARER_TOKEN", TOKEN)
+    monkeypatch.setattr(server, "search_concepts_by_text",
+                        _fake_thread_search(THREAD_MAP))
+    r = _client().post(
+        "/argos/v1/thread",
+        json={"concepts": ["en-scope", "fuera-scope", "ausente"],
+              "include_graph": False},
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    )
+    assert r.status_code == 200, f"esperaba 200, dio {r.status_code}"
+    body = r.json()
+
+    matched = {e.get("matched_concept") for e in body["coverage"]
+               if e["status"] != "no_encontrado"}
+    assert matched == {"doc concept"}, f"fuga de scope en thread: {matched}"
+    # Contrafactual: el fuera-scope estaba en la ENTRADA; no debe estar en NINGUN entry.
+    todos = json.dumps(body)
+    assert "elec concept" not in todos, "concepto fuera de scope se colo en el payload"
+    assert body["summary"]["out_of_scope"] == 1, body["summary"]
+    assert body["summary"]["missing_from_graph"] == 1, body["summary"]
+    assert body["summary"]["found_in_scope"] == 1, body["summary"]
+    print("[OK] argos thread: in-scope kept, out_of_scope declarado, no_encontrado preservado")
+
+
+def test_argos_thread_concepts_vacio_400(monkeypatch):
+    monkeypatch.setenv("ARGOS_BEARER_TOKEN", TOKEN)
+    r = _client().post("/argos/v1/thread", json={"concepts": []},
+                       headers={"Authorization": f"Bearer {TOKEN}"})
+    assert r.status_code == 400, f"esperaba 400, dio {r.status_code}"
+    print("[OK] argos thread 400 con concepts vacio")
+
+
+# ──────────────────────── /argos/v1/alerts (sin filtrar) ────────────────────────
+
+def test_argos_alerts_sin_filtrar(monkeypatch):
+    """Las alertas viajan completas; una fractura fuera de la allowlist de
+    Argos NO se filtra (contrafactual: estaba en un dominio prohibido)."""
+    monkeypatch.setenv("ARGOS_BEARER_TOKEN", TOKEN)
+    monkeypatch.setattr(server, "get_all_alerts", lambda project=None: FAKE_ALERTS)
+    r = _client().post("/argos/v1/alerts", json={},
+                       headers={"Authorization": f"Bearer {TOKEN}"})
+    assert r.status_code == 200, f"esperaba 200, dio {r.status_code}"
+    body = r.json()
+    assert body["fractures"]["criticas"][0]["name"] == "fract elec", (
+        "la fractura fuera de allowlist debe seguir presente (sin filtrar)"
+    )
+    assert body["missing_vaccines"][0]["directive"] == "X", "vacunas deben viajar"
+    assert body["summary"]["fractures_count"] == 1
+    print("[OK] argos alerts: sin filtrar (fractura fuera de allowlist presente)")
+
+
 if __name__ == "__main__":
     import inspect
     import sys
