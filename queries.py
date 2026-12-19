@@ -739,8 +739,162 @@ def get_domain_summary_data(domain: str) -> dict | None:
 # TOOL 5: get_session_context (filtrado inteligente)
 # ════════════════════════════════════════════════════════════════
 
+def _mesa_ficha(session, table_name: str) -> Optional[dict]:
+    """F4 modo 2 (grano A3): ficha completa de UNA mesa.
+
+    Lee graph_mesa (tema/ficha los genera Django, MCP los sirve — contrato F2 §1.4)
+    + ultimo cierre (graph_sessionlog por max(processed_at), muestra session_date)
+    + conceptos de la mesa agrupados by_project (active/dormant). None si no existe.
+    Match exacto por name (unique); fallback ILIKE parcial.
+    """
+    mesa = session.execute(text("""
+        SELECT id, name, status, tema, ficha, last_activity
+        FROM graph_mesa
+        WHERE name = :name
+        LIMIT 1
+    """), {"name": table_name}).fetchone()
+    if not mesa:
+        mesa = session.execute(text("""
+            SELECT id, name, status, tema, ficha, last_activity
+            FROM graph_mesa
+            WHERE name ILIKE :pat
+            ORDER BY last_activity DESC
+            LIMIT 1
+        """), {"pat": f"%{table_name}%"}).fetchone()
+    if not mesa:
+        return None
+
+    cierre = session.execute(text("""
+        SELECT session_id, session_date, summary
+        FROM graph_sessionlog
+        WHERE mesa_id = :mid
+        ORDER BY COALESCE(processed_at, created_at) DESC
+        LIMIT 1
+    """), {"mid": mesa.id}).fetchone()
+
+    conceptos = session.execute(text("""
+        SELECT c.name, c.weight, c.status, c.projects
+        FROM graph_mesamembership m
+        JOIN graph_concept c ON c.id = m.concept_id
+        WHERE m.mesa_id = :mid
+        ORDER BY c.weight DESC
+    """), {"mid": mesa.id}).fetchall()
+
+    by_project = {}
+    for c in conceptos:
+        for proj in (c.projects or ["(sin proyecto)"]):
+            bucket = by_project.setdefault(
+                proj, {"project": proj, "active": [], "dormant": []}
+            )
+            if c.status == "active":
+                bucket["active"].append({"name": c.name, "weight": round(c.weight, 1)})
+            elif c.status == "dormant":
+                bucket["dormant"].append({"name": c.name, "weight": round(c.weight, 1)})
+
+    return {
+        "name": mesa.name,
+        "status": mesa.status,
+        "tema": mesa.tema or "",
+        "ficha": mesa.ficha or "",
+        "last_cierre": (
+            {
+                "session_id": cierre.session_id,
+                "date": cierre.session_date.isoformat() if cierre.session_date else None,
+                "description": cierre.summary or "",
+            }
+            if cierre else None
+        ),
+        "by_project": list(by_project.values()),
+    }
+
+
+def _mesas_retomables(session, project: Optional[str] = None,
+                      domains: Optional[list] = None, limit: int = 5) -> list[dict]:
+    """F4 modo 1 (grano A3): PUNTEROS a mesas retomables (NO fichas completas).
+
+    Rankea por solape-de-conceptos (con los domains/project pedidos) + recencia.
+    No incluye conceptos completos (coherente con A3 y la frontera ~10%). El caller
+    la envuelve en try/except: un fallo aqui NO debe romper el contexto core.
+    """
+    mesas = session.execute(text("""
+        SELECT id, name, status, last_activity
+        FROM graph_mesa
+        WHERE status IN ('active', 'dormant')
+        ORDER BY last_activity DESC
+        LIMIT 20
+    """)).fetchall()
+    if not mesas:
+        return []
+
+    hoy = date.today()
+    req_domains = set(domains or [])
+    salida = []
+    for mesa in mesas:
+        conceptos = session.execute(text("""
+            SELECT c.status, c.projects,
+                   ARRAY_AGG(DISTINCT d.slug) FILTER (WHERE d.slug IS NOT NULL) AS doms
+            FROM graph_mesamembership m
+            JOIN graph_concept c ON c.id = m.concept_id
+            LEFT JOIN graph_concept_domains cd ON cd.concept_id = c.id
+            LEFT JOIN graph_domain d ON d.id = cd.domain_id
+            WHERE m.mesa_id = :mid
+            GROUP BY c.id, c.status, c.projects
+        """), {"mid": mesa.id}).fetchall()
+
+        by_project = {}
+        overlap = 0
+        for c in conceptos:
+            for proj in (c.projects or ["(sin proyecto)"]):
+                b = by_project.setdefault(
+                    proj, {"project": proj, "active": 0, "dormant": 0}
+                )
+                if c.status == "active":
+                    b["active"] += 1
+                elif c.status == "dormant":
+                    b["dormant"] += 1
+            cdoms = set(c.doms or [])
+            if req_domains and (cdoms & req_domains):
+                overlap += 1
+            elif project and project in (c.projects or []):
+                overlap += 1
+
+        cierre = session.execute(text("""
+            SELECT session_id, session_date, summary
+            FROM graph_sessionlog
+            WHERE mesa_id = :mid
+            ORDER BY COALESCE(processed_at, created_at) DESC
+            LIMIT 1
+        """), {"mid": mesa.id}).fetchone()
+
+        recency_days = (
+            (hoy - mesa.last_activity.date()).days if mesa.last_activity else None
+        )
+        salida.append({
+            "name": mesa.name,
+            "status": mesa.status,
+            "last_cierre": (
+                {
+                    "session_id": cierre.session_id,
+                    "date": cierre.session_date.isoformat() if cierre.session_date else None,
+                    "summary": (cierre.summary or "")[:120],
+                }
+                if cierre else None
+            ),
+            "by_project": list(by_project.values()),
+            "why": {"overlap_concepts": overlap, "recency_days": recency_days},
+        })
+
+    # Ranking: mas solape primero; a igual solape, mas reciente (recency_days menor).
+    salida.sort(key=lambda m: (
+        -m["why"]["overlap_concepts"],
+        m["why"]["recency_days"] if m["why"]["recency_days"] is not None else 10**6,
+    ))
+    return salida[:limit]
+
+
 def get_session_context_data(project: str = None, domains: list = None,
-                              limit: int = 20, output_format: str = "markdown") -> str:
+                              limit: int = 20, output_format: str = "markdown",
+                              table: str = None) -> str:
     """
     Genera contexto filtrado para sesión de trabajo.
 
@@ -783,7 +937,54 @@ def get_session_context_data(project: str = None, domains: list = None,
 
     session = get_session()
     try:
+        # F4 modo 2: ficha completa de una mesa (grano A3). Devuelve la ficha,
+        # no el contexto normal (es una consulta de ficha).
+        if table:
+            ficha = _mesa_ficha(session, table)
+            if not ficha:
+                if output_format == "json":
+                    return json.dumps({
+                        "error": f"Mesa no encontrada: '{table}'",
+                        "suggestion": "Llama sin 'table' para ver las mesas retomables.",
+                    }, ensure_ascii=False, indent=2)
+                return (f"# Mesa no encontrada: '{table}'\n"
+                        f"Llama cs_get_session_context sin 'table' para ver las mesas retomables.")
+            if output_format == "json":
+                return json.dumps({"ficha": ficha}, ensure_ascii=False, indent=2)
+            ml = [f"# Ficha de mesa: {ficha['name']} [{ficha['status']}]"]
+            if ficha["tema"]:
+                ml.append(f"**Tema:** {ficha['tema']}")
+            if ficha["last_cierre"]:
+                lc = ficha["last_cierre"]
+                ml.append(f"**Ultimo cierre:** {lc['session_id']} ({lc['date']}) — {lc['description']}")
+            if ficha["ficha"]:
+                ml.append("")
+                ml.append(ficha["ficha"])
+            for bp in ficha["by_project"]:
+                ml.append("")
+                ml.append(f"## {bp['project']}")
+                if bp["active"]:
+                    ml.append("Activos: " + ", ".join(
+                        f"{a['name']} (w{a['weight']})" for a in bp["active"]))
+                if bp["dormant"]:
+                    ml.append("Dormidos: " + ", ".join(
+                        f"{d['name']} (w{d['weight']})" for d in bp["dormant"]))
+            if not ficha["by_project"]:
+                ml.append("")
+                ml.append("(mesa sin conceptos materializados aun)")
+            return "\n".join(ml)
+
         rows = session.execute(text(sql), params).fetchall()
+
+        # F4 modo 1: punteros a mesas retomables (grano A3). Lectura AISLADA: un
+        # fallo aqui NO debe romper el contexto core (canal mas ancho del grafo).
+        try:
+            tables = _mesas_retomables(session, project=project, domains=domains)
+            tables_error = None
+        except Exception as exc:  # noqa: BLE001 - degradar, nunca romper el core
+            logger.warning("F4 _mesas_retomables fallo: %s", exc)
+            tables = []
+            tables_error = "no se pudieron cargar las mesas retomables"
 
         # H6 (auditoria 2026-07-14): si el LIMIT recorto, decirlo. Antes se
         # reportaba "Conceptos: N" a secas, y N era lo devuelto, no lo que hay:
@@ -821,6 +1022,8 @@ def get_session_context_data(project: str = None, domains: list = None,
                 "possibly_truncated": posible_recorte,
                 "generated": date.today().isoformat(),
                 "concepts": concepts,
+                "tables": tables,  # F4 modo 1: punteros a mesas retomables (aditivo)
+                **({"tables_error": tables_error} if tables_error else {}),
             }, ensure_ascii=False, indent=2)
 
         # Formato Markdown (para CONCEPTOS_ACTIVOS.md / LLM)
@@ -872,6 +1075,28 @@ def get_session_context_data(project: str = None, domains: list = None,
                               f"archived: la disputa pudo resolverse o solo decaer.")
 
         lines.append("")
+
+        # F4 modo 1: seccion de mesas retomables (punteros, no fichas). Si no hay
+        # mesas (tablas vacias) y no hubo error, se omite -> output identico al de hoy.
+        if tables or tables_error:
+            lines.append("## Mesas retomables")
+            if tables_error:
+                lines.append(f"[AVISO] {tables_error}.")
+            for t in tables:
+                lc = t["last_cierre"]
+                cierre_str = f"{lc['session_id']} ({lc['date']})" if lc else "sin cierre"
+                bp_str = ", ".join(
+                    f"{b['project']}: {b['active']}act/{b['dormant']}dorm"
+                    for b in t["by_project"]
+                ) or "sin conceptos"
+                why = t["why"]
+                lines.append(
+                    f"- **{t['name']}** [{t['status']}] — ultimo cierre: {cierre_str} | "
+                    f"{bp_str} | solape: {why['overlap_concepts']}, "
+                    f"recencia: {why['recency_days']}d"
+                )
+            lines.append("")
+
         return "\n".join(lines)
 
     finally:

@@ -317,6 +317,15 @@ class GetSessionContextInput(BaseModel):
         default="markdown",
         description="'markdown' para LLM, 'json' para programático",
     )
+    table: Optional[str] = Field(
+        default=None,
+        description=(
+            "F4 (mesa): si se da el nombre de una mesa, devuelve su FICHA completa "
+            "(tema, ultimo cierre, conceptos active/dormant by_project) en vez del "
+            "contexto normal. Si es None (default), el contexto normal + una seccion "
+            "'tables' con las mesas retomables (punteros)."
+        ),
+    )
 
 
 @mcp.tool(
@@ -337,12 +346,18 @@ def cs_get_session_context(params: GetSessionContextInput) -> str:
     relevantes y reduciendo tokens innecesarios.
 
     Soporta formato markdown (para CONCEPTOS_ACTIVOS.md / LLM) o JSON.
+
+    F4 (mesa): sin 'table', agrega al final una seccion 'tables' con las mesas
+    retomables (punteros, rankeadas por solape+recencia). Con 'table=<nombre>',
+    devuelve la FICHA de esa mesa (modo on-demand, grano A3). Aditivo y
+    shadow-safe: mientras no existan mesas materializadas, el output es el de hoy.
     """
     data = get_session_context_data(
         project=params.project,
         domains=params.domains,
         limit=params.limit,
         output_format=params.format,
+        table=params.table,
     )
     return data
 
