@@ -526,9 +526,14 @@ def get_concept_with_relations(concept_name: str, depth: int = 1) -> dict | None
             ORDER BY r.strength DESC
         """), {"cid": concept_id}).fetchall()
 
-        # Ocurrencias recientes
+        # Ocurrencias recientes.
+        # C2 (2026-12-18): se agrega created_at (ingestion) JUNTO a session_date
+        # (autoral). El orden se conserva por session_date (genealogia, RFC mesa).
+        # created_at = graph_conceptoccurrence.created_at (auto_now_add), ya existe
+        # en prod; es el tiempo de vigencia, para no confundir recencia autoral con
+        # liveness cuando el ancla del decay pase a ingestion.
         occurrences = session.execute(text("""
-            SELECT session_id, session_date, depth, project
+            SELECT session_id, session_date, created_at, depth, project
             FROM graph_conceptoccurrence
             WHERE concept_id = :cid
             ORDER BY session_date DESC
@@ -613,7 +618,8 @@ def get_concept_with_relations(concept_name: str, depth: int = 1) -> dict | None
             "recent_occurrences": [
                 {
                     "session": o.session_id,
-                    "date": o.session_date.isoformat(),
+                    "date": o.session_date.isoformat(),  # autoral (session_date): orden/genealogia
+                    "ingested_at": o.created_at.isoformat() if o.created_at else None,  # ingestion: vigencia
                     "depth": o.depth,
                     "project": o.project,
                 }
@@ -621,6 +627,11 @@ def get_concept_with_relations(concept_name: str, depth: int = 1) -> dict | None
             ],
             "occurrences_shown": len(occurrences),
             "occurrences_note": "solo las 5 mas recientes",
+            "dates_note": (
+                "date = session_date (autoral, define el orden y la genealogia); "
+                "ingested_at = cuando la ocurrencia entro al grafo (vigencia). "
+                "No leer la recencia de 'date' como liveness (C2, ancla de ingestion)."
+            ),
         }
     finally:
         session.close()
@@ -666,9 +677,13 @@ def get_domain_summary_data(domain: str) -> dict | None:
             LIMIT 10
         """), {"slug": domain}).fetchall()
 
-        # Actividad reciente (sesiones del dominio)
+        # Actividad reciente (sesiones del dominio).
+        # C2 (2026-12-18): se agregan processed_at/created_at (ingestion) junto a
+        # session_date (autoral). Ambas columnas ya existen en prod. El tiempo de
+        # ingestion de una sesion es processed_at (cuando se proceso), con fallback
+        # created_at; evita confundir recencia autoral con vigencia.
         recent_sessions = session.execute(text("""
-            SELECT session_id, session_date, concepts_count
+            SELECT session_id, session_date, concepts_count, processed_at, created_at
             FROM graph_sessionlog
             WHERE :slug = ANY(domains_active)
             ORDER BY session_date DESC
@@ -701,11 +716,20 @@ def get_domain_summary_data(domain: str) -> dict | None:
             "recent_sessions": [
                 {
                     "session": s.session_id,
-                    "date": s.session_date.isoformat(),
+                    "date": s.session_date.isoformat(),  # autoral (session_date): orden
+                    "ingested_at": (
+                        (s.processed_at or s.created_at).isoformat()
+                        if (s.processed_at or s.created_at) else None
+                    ),  # ingestion: processed_at, fallback created_at
                     "concepts": s.concepts_count,
                 }
                 for s in recent_sessions
             ],
+            "recent_sessions_note": (
+                "date = session_date (autoral, define el orden); ingested_at = cuando "
+                "la sesion se proceso/ingirio (processed_at, fallback created_at). "
+                "No confundir recencia autoral con vigencia (C2, ancla de ingestion)."
+            ),
         }
     finally:
         session.close()

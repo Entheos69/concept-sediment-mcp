@@ -245,6 +245,9 @@ def cs_get_concept_graph(params: GetConceptGraphInput) -> str:
 
     Retorna el concepto central con relaciones salientes y entrantes,
     tipo de relación, strength, y datos del concepto relacionado.
+    recent_occurrences expone 'date' (session_date, autoral: orden/genealogia)
+    e 'ingested_at' (cuando la ocurrencia entro al grafo, vigencia); no leer la
+    recencia de 'date' como liveness (ver 'dates_note', C2).
     """
     data = get_concept_with_relations(
         concept_name=params.concept_name,
@@ -286,6 +289,8 @@ def cs_get_domain_summary(params: GetDomainSummaryInput) -> str:
 
     Incluye: total de conceptos, distribución por tipo/status,
     top conceptos por weight, relaciones más fuertes, actividad reciente.
+    recent_sessions expone 'date' (session_date, autoral) e 'ingested_at'
+    (processed_at con fallback created_at, vigencia); ver 'recent_sessions_note' (C2).
     """
     data = get_domain_summary_data(domain=params.domain)
     if not data:
