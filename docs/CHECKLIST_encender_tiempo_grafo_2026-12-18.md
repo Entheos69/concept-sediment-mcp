@@ -29,7 +29,28 @@ ingestion) + la **mesa como grano**. NO es Argos (RFC hermano, intake/triaje, ya
 - [x] **C2 (CodeMCP) — Tabla "que fecha expone cada `cs_*`"** (commit cabbc2b, `docs/TABLA_FECHA_POR_TOOL_cs_2026-12-17.md`). Pre-requisito de F2, HECHO. Hallazgo que cambia el marco: **`last_seen_at` YA es tiempo de ingestion** -> los tools de `last_seen` NO cambian con el ancla; los UNICOS a vigilar son `cs_get_concept_graph` (recent_occurrences) y `cs_get_domain_summary`, que ordenan/exponen `session_date` (autoral).
 - [x] **Diseno rebanada F3/F4 (CodeMCP)** (commit 7b1521c, `docs/DISENO_rebanada_cs_mesa_F3-F4_2026-12-17.md`). Contrato cs_* de la mesa cerrado (co-firma pendiente). **NO implementable hasta F2** (depende de la entidad `Mesa` + membresia).
 
-## Falta (nada de esto ha corrido; camino critico F2 -> F3 -> F6)
+## Actualizacion fin de sesion 2026-12-18 (lo que se movio HOY)
+
+- [x] **F2 (ENTIDAD) — HECHO.** M1 modelo (`Mesa`/`MesaMembership`/`Concept.archive_reason`/
+  `SessionLog.mesa`+`summary`) + M2 extractor (lee tatuaje `mesa:`) + M3 ficha + lint; migrado
+  por el Guardian (migracion 0013); `extract` corre. **OJO:** esto es la ENTIDAD/membresia; el
+  **ancla de liveness del decay a dia-grafo NO se toco** -> CodeCS la separo al trabajo del RELOJ.
+- [x] **F4 — HECHO y DESPLEGADO** (`cs_get_session_context` + param `table`, commit 2b0f9e9,
+  verificado sirviendo). Dormido: `graph_mesa` vacia hasta ingerir sesiones con tatuaje `mesa:`.
+- [x] **C2 (rebanada `ingested_at`) — DESPLEGADA** (commit a28418a, verificada sirviendo en ambos tools).
+- [~] **F3 — resuelto el corte de HOY:** la clasificacion a/b/c de fracturas YA es DERIVABLE en vivo
+  (`get_fractures`/`_fractura_reparada`, verificado en ambas copias del gemelo); `archive_reason`
+  = metadato OPCIONAL, NO fuente de verdad; CERO cambio al gemelo hoy, §7.10 no se abrio. La parte
+  REAL de F3 (adaptar fracturas cuando el ANCLA cambie la distribucion de archivado) queda acoplada
+  al RELOJ (abajo), con §7.10 + shadow + C3. Pregunta de politica PARQUEADA: "¿supersede/refines
+  repara aunque un `DEPENDS_ON` active cuelgue del reemplazado?" (adjudica el Guardian al mover el ancla).
+
+**=> Lo que queda es la MITAD RELOJ (dia-grafo), NO escrita aun** (ver F5-F7 abajo), MAS alimentar
+la MITAD MESA ingiriendo sesiones con tatuaje `mesa:` (flip+extract del Guardian). El nucleo del
+reloj: cambio de ancla del decay en `models.py` + opcion nueva `CS_DECAY_CLOCK=dia-grafo` (hoy solo
+`calendar`|`sessions`) + M4a (poblar `archive_reason`) + mi F3 §7.10.
+
+## Falta (actualizado 2026-12-18 fin de sesion; el estado real lo da el bloque de arriba)
 
 - [ ] **F2 — Entidad `Mesa`/`Table` + ancla de liveness en ingestion (CodeCS).**
   - Fila `Mesa` + membresia explicita concepto<->mesa + leer `mesa:` en el extractor (D5).
