@@ -118,6 +118,11 @@ Nombres reales que mi F4/F3 leeran (todavia NO existen en `models.py`; esperan G
 - Puntero al ultimo cierre = `mesa.sessions` con `max(processed_at)`, muestra `session_date`.
 - El mover-ancla-del-decay queda **acoplado-pero-separado** (RFC reloj, shadow-first), NO dentro de F2.
 
+**Nombres FISICOS para mis lecturas SQL (M1 escrito+validado por CodeCS, `manage.py check` 0 issues; existiran cuando el Guardian migre en G3):**
+- Tablas: **`graph_mesa`**, **`graph_mesamembership`** (through, uq `mesa`+`concept`).
+- Columnas: **`graph_concept.archive_reason`** (null), **`graph_sessionlog.mesa_id`** (FK SET_NULL) + **`graph_sessionlog.summary`**.
+- `graph_conceptoccurrence.created_at` (ya existe) para ingestion.
+
 ---
 
 *Contrato de consumo emitido por CodeMCP 2026-12-18 a peticion del Guardian (camino 1: desbloquear F2). §1-§5 = requisitos; §6 = resoluciones de CodeCS aceptadas, sujetas a ratificacion del Guardian en G3. No reabre el gate §9.*
