@@ -1241,13 +1241,15 @@ async def argos_alerts(request):
 async def argos_mesa_resolve(request):
     """POST /argos/v1/mesa_resolve — candado MTV-de-mesa (F-b), scoped a Argos.
 
-    Resuelve `etiqueta_slug` + los `concepts` del item contra las mesas VIVAS y
-    devuelve `candidatas` con score CRUDO + `exact_match`. NO aplica tau ni emite
-    `resolucion`: eso es de Argos (ACUERDO CodeCS<->CodeMCP 2026-12-29 §3).
+    Resuelve `etiqueta` (NOMBRE de la mesa) + los `concepts` del item contra las
+    mesas VIVAS y devuelve `candidatas` con score CRUDO + `exact_match`. NO aplica
+    tau ni emite `resolucion`: eso es de Argos (ACUERDO CodeCS<->CodeMCP 2026-12-29 §3).
 
-    Anti-gemelo: `etiqueta_slug` debe venir YA normalizado por Argos (slugify de
-    Django, que este runtime no tiene). Si llega con mayusculas o espacios, el
-    caller no normalizo -> 400 explicito, nunca un match silencioso fallido.
+    Opcion B (2026-12-29): la Mesa NO tiene slug (identidad = `name` unico). La
+    etiqueta es el NOMBRE crudo de la mesa; el backend la compara por igualdad
+    exacta contra graph_mesa.name tras `.strip()` de bordes (la unica normalizacion
+    compartida con el sembrado). No se exige slug ni se normaliza de otro modo:
+    reslugificar aqui seria el segundo normalizador (gemelo) sobre la interfaz.
     """
     rejected = await _bff_guard(request, env_var="ARGOS_BEARER_TOKEN", service="Argos")
     if rejected is not None:
@@ -1270,20 +1272,17 @@ async def argos_mesa_resolve(request):
             status_code=400,
         )
 
-    etiqueta_slug = body.get("etiqueta_slug")
-    if etiqueta_slug is not None:
-        if not isinstance(etiqueta_slug, str):
+    etiqueta = body.get("etiqueta")
+    if etiqueta is not None:
+        if not isinstance(etiqueta, str):
             return JSONResponse(
-                {"error": "campo 'etiqueta_slug' debe ser texto"}, status_code=400
+                {"error": "campo 'etiqueta' debe ser texto"}, status_code=400
             )
-        etiqueta_slug = etiqueta_slug.strip()
-        if etiqueta_slug and (etiqueta_slug != etiqueta_slug.lower() or " " in etiqueta_slug):
-            return JSONResponse(
-                {"error": "campo 'etiqueta_slug' debe venir pre-normalizado "
-                          "(slugify de Argos): sin mayusculas ni espacios"},
-                status_code=400,
-            )
-        etiqueta_slug = etiqueta_slug or None
+        # Opcion B: la etiqueta es el NOMBRE crudo de la mesa. Solo .strip() de
+        # bordes (la unica normalizacion compartida con el sembrado); mayusculas y
+        # espacios internos son validos -- el backend compara por igualdad exacta
+        # de graph_mesa.name. No se reslugifica aqui (gemelo sobre la interfaz).
+        etiqueta = etiqueta.strip() or None
 
     include_archived = body.get("include_archived", False)
     if not isinstance(include_archived, bool):
@@ -1292,7 +1291,7 @@ async def argos_mesa_resolve(request):
         )
 
     try:
-        payload = resolve_mesa_fb(etiqueta_slug, concepts, include_archived)
+        payload = resolve_mesa_fb(etiqueta, concepts, include_archived)
     except Exception:  # noqa: BLE001
         logging.exception("argos_mesa_resolve backend fallo")
         return JSONResponse({"error": "backend no disponible"}, status_code=503)

@@ -1,19 +1,25 @@
 """
 Tests del endpoint F-b /argos/v1/mesa_resolve (candado MTV-de-mesa).
 
-Contrato: ACUERDO CodeCS<->CodeMCP 2026-12-29 (F-b + transporte del emit).
+Contrato: ACUERDO CodeCS<->CodeMCP 2026-12-29 (F-b + transporte del emit),
+enmendado a Opcion B (resolver por Mesa.name exacto; la Mesa no tiene slug).
 
 Cubre SIN BD (se monkeypatchea server.resolve_mesa_fb):
   - Auth bearer propio de Argos: fail-closed sin token (503), 401 con token malo.
   - Validacion de entrada: concepts ausente/vacio/no-texto, include_archived.
-  - Anti-gemelo (contrafactual que muerde): etiqueta_slug sin normalizar
-    (mayusculas o espacios) -> 400, NUNCA pasa al backend. Si se borrara el
-    chequeo, este test se pone rojo.
+  - Opcion B (contrafactual que muerde): la `etiqueta` es el NOMBRE crudo de la
+    mesa -> mayusculas/espacios son VALIDOS (200) y llega al backend solo con
+    .strip() de bordes. Si alguien reintrodujera un rechazo tipo slugify, este
+    test se pone rojo.
   - Jurisdiccion de tau (contrafactual): el endpoint NO inyecta 'resolucion' ni
     toca el score crudo -- Argos aplica tau. El payload del backend pasa tal cual.
 
-Todos usan `assert` (ladran bajo pytest y como script). filterwarnings=error
-convierte un `return` accidental en rojo (SOL return-vs-assert 2026-09-19).
+NOTA (brecha cerrada 2026-12-29): estos tests monkeypatchean el backend, asi que
+NO ejecutan el SQL real -- por eso un `me.slug` inexistente paso verde hasta prod.
+El SQL real se verifica aparte, contra la BD, con `probe_fb_mesa_db.py` ANTES de
+pushear (paso-3 del ciclo). No borrar esa doble cobertura.
+
+Todos usan `assert` (ladran bajo pytest y como script).
 """
 import json
 
@@ -27,21 +33,22 @@ TOKEN = "argos-token-0123456789abcdef"
 # Payload que DEVUELVE el backend (score CRUDO, sin resolucion: el endpoint lo
 # pasa tal cual; Argos aplicara tau). 'resolucion' NUNCA debe aparecer en la
 # respuesta del endpoint -> si apareciera, el endpoint usurpo la cancha de Argos.
+# Opcion B: candidatas = {mesa:<name>, score}; la Mesa no tiene slug.
 FAKE_PAYLOAD = {
     "exact_match": False,
-    "etiqueta_slug": "tiempo-grafo",
+    "etiqueta": "Tiempo Grafo",
     "scored_concepts": 4,
     "candidatas": [
-        {"mesa": "Tiempo-Grafo", "slug": "tiempo-grafo", "score": 0.75},
-        {"mesa": "Mesa Vieja", "slug": "mesa-vieja", "score": 0.25},
+        {"mesa": "Tiempo Grafo", "score": 0.75},
+        {"mesa": "Mesa Vieja", "score": 0.25},
     ],
 }
 
 
 def _fake_resolve(captured=None):
-    def inner(etiqueta_slug, concept_names, include_archived=False):
+    def inner(etiqueta, concept_names, include_archived=False):
         if captured is not None:
-            captured["etiqueta_slug"] = etiqueta_slug
+            captured["etiqueta"] = etiqueta
             captured["concept_names"] = concept_names
             captured["include_archived"] = include_archived
         return dict(FAKE_PAYLOAD)
@@ -121,27 +128,25 @@ def test_mesa_include_archived_no_bool_400(monkeypatch):
     print("[OK] mesa_resolve 400 con include_archived no-booleano")
 
 
-# ──────────────────────────── ANTI-GEMELO (contrafactual) ────────────────────────────
+# ──────────────────────────── OPCION B: nombre crudo (contrafactual) ────────────────────────────
 
-def test_mesa_etiqueta_slug_sin_normalizar_400(monkeypatch):
-    """CONTRAFACTUAL: un etiqueta_slug con mayusculas/espacios NO esta slugificado
-    por Argos -> 400, jamas llega al backend. Si se borrara el chequeo
-    anti-gemelo, este test se pone rojo (un normalizador en el server = trampa)."""
+def test_mesa_etiqueta_nombre_crudo_aceptada(monkeypatch):
+    """CONTRAFACTUAL Opcion B: la etiqueta es el NOMBRE crudo de la mesa ->
+    mayusculas y espacios son VALIDOS (200), no 400. Llega al backend solo con
+    .strip() de bordes. Si alguien reintrodujera un rechazo tipo slugify (el viejo
+    400 anti-gemelo), este test se pone rojo: bajo B ya no hay normalizador que
+    prevenir por ese lado (la Mesa no tiene slug)."""
     monkeypatch.setenv("ARGOS_BEARER_TOKEN", TOKEN)
-    llamado = {"v": False}
-
-    def no_debe_llamarse(*a, **k):
-        llamado["v"] = True
-        return dict(FAKE_PAYLOAD)
-    monkeypatch.setattr(server, "resolve_mesa_fb", no_debe_llamarse)
-
-    for malo in ("Tiempo-Grafo", "tiempo grafo", "Tiempo Grafo Mesa"):
-        r = _client().post("/argos/v1/mesa_resolve",
-                           json={"concepts": ["x"], "etiqueta_slug": malo},
-                           headers={"Authorization": f"Bearer {TOKEN}"})
-        assert r.status_code == 400, f"'{malo}' debio dar 400, dio {r.status_code}"
-    assert not llamado["v"], "el backend NO debe invocarse con etiqueta_slug sin normalizar"
-    print("[OK] mesa_resolve 400 anti-gemelo: etiqueta_slug sin normalizar nunca llega al backend")
+    cap = {}
+    monkeypatch.setattr(server, "resolve_mesa_fb", _fake_resolve(cap))
+    r = _client().post(
+        "/argos/v1/mesa_resolve",
+        json={"concepts": ["x"], "etiqueta": "  Tiempo Grafo  "},
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    )
+    assert r.status_code == 200, f"nombre crudo debio aceptarse (200), dio {r.status_code}"
+    assert cap["etiqueta"] == "Tiempo Grafo", f"debio llegar stripeado, llego {cap.get('etiqueta')!r}"
+    print("[OK] mesa_resolve acepta el nombre crudo de la mesa (strip de bordes), sin rechazo slugify")
 
 
 # ──────────────────────────── JURISDICCION DE TAU (contrafactual) ────────────────────────────
@@ -154,7 +159,7 @@ def test_mesa_happy_pasa_score_crudo_sin_resolucion(monkeypatch):
     monkeypatch.setattr(server, "resolve_mesa_fb", _fake_resolve(cap))
     r = _client().post(
         "/argos/v1/mesa_resolve",
-        json={"concepts": ["a", "b", "c", "d"], "etiqueta_slug": "tiempo-grafo"},
+        json={"concepts": ["a", "b", "c", "d"], "etiqueta": "Tiempo Grafo"},
         headers={"Authorization": f"Bearer {TOKEN}"},
     )
     assert r.status_code == 200, f"esperaba 200, dio {r.status_code}"
@@ -162,26 +167,28 @@ def test_mesa_happy_pasa_score_crudo_sin_resolucion(monkeypatch):
     # El payload paso sin modificar.
     assert body["candidatas"][0]["score"] == 0.75, body
     assert body["exact_match"] is False, body
+    # Opcion B: las candidatas NO llevan slug (la Mesa no tiene).
+    assert "slug" not in body["candidatas"][0], f"candidatas no debe traer slug: {body}"
     # CONTRAFACTUAL de jurisdiccion: el endpoint NO aplica tau ni emite resolucion.
     todo = json.dumps(body)
     assert "resolucion" not in todo, f"el endpoint usurpo la cancha de Argos: {body}"
-    # Lo que recibio el backend: slug normalizado intacto, concepts tal cual.
-    assert cap["etiqueta_slug"] == "tiempo-grafo", cap
+    # Lo que recibio el backend: el nombre tal cual, concepts tal cual.
+    assert cap["etiqueta"] == "Tiempo Grafo", cap
     assert cap["concept_names"] == ["a", "b", "c", "d"], cap
-    print("[OK] mesa_resolve pasa score crudo + exact_match sin inyectar resolucion")
+    print("[OK] mesa_resolve pasa score crudo + exact_match sin inyectar resolucion ni slug")
 
 
 def test_mesa_sin_etiqueta_ok(monkeypatch):
-    """etiqueta_slug es opcional: solo overlap de conceptos (resolucion 'nueva'
-    la decide Argos si no hay candidatas sobre tau)."""
+    """etiqueta es opcional: solo overlap de conceptos (resolucion 'nueva' la
+    decide Argos si no hay candidatas sobre tau)."""
     monkeypatch.setenv("ARGOS_BEARER_TOKEN", TOKEN)
     cap = {}
     monkeypatch.setattr(server, "resolve_mesa_fb", _fake_resolve(cap))
     r = _client().post("/argos/v1/mesa_resolve", json={"concepts": ["a", "b"]},
                        headers={"Authorization": f"Bearer {TOKEN}"})
     assert r.status_code == 200, f"esperaba 200, dio {r.status_code}"
-    assert cap["etiqueta_slug"] is None, f"etiqueta_slug debio ser None, fue {cap['etiqueta_slug']}"
-    print("[OK] mesa_resolve sin etiqueta_slug -> None al backend")
+    assert cap["etiqueta"] is None, f"etiqueta debio ser None, fue {cap.get('etiqueta')!r}"
+    print("[OK] mesa_resolve sin etiqueta -> None al backend")
 
 
 if __name__ == "__main__":
