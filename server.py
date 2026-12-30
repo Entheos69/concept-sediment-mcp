@@ -54,6 +54,7 @@ from humandato_queries import get_all_alerts
 from discard_queries import get_discards_detail
 from write_queries import record_measurement
 from audit_queries import init_audit_log_table, get_audit_log
+from mesa_fb_queries import resolve_mesa_fb
 
 # ── Configuración ──
 MCP_PORT = int(os.environ.get("MCP_PORT", os.environ.get("PORT", "8000")))
@@ -1237,6 +1238,67 @@ async def argos_alerts(request):
     return _SafeJSONResponse(data)
 
 
+async def argos_mesa_resolve(request):
+    """POST /argos/v1/mesa_resolve — candado MTV-de-mesa (F-b), scoped a Argos.
+
+    Resuelve `etiqueta_slug` + los `concepts` del item contra las mesas VIVAS y
+    devuelve `candidatas` con score CRUDO + `exact_match`. NO aplica tau ni emite
+    `resolucion`: eso es de Argos (ACUERDO CodeCS<->CodeMCP 2026-12-29 §3).
+
+    Anti-gemelo: `etiqueta_slug` debe venir YA normalizado por Argos (slugify de
+    Django, que este runtime no tiene). Si llega con mayusculas o espacios, el
+    caller no normalizo -> 400 explicito, nunca un match silencioso fallido.
+    """
+    rejected = await _bff_guard(request, env_var="ARGOS_BEARER_TOKEN", service="Argos")
+    if rejected is not None:
+        return rejected
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"error": "JSON invalido"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "body debe ser un objeto JSON"}, status_code=400)
+
+    concepts = body.get("concepts")
+    if not isinstance(concepts, list) or not (1 <= len(concepts) <= 50):
+        return JSONResponse(
+            {"error": "campo 'concepts' requerido (lista de 1-50)"}, status_code=400
+        )
+    if not all(isinstance(c, str) and c.strip() for c in concepts):
+        return JSONResponse(
+            {"error": "cada item de 'concepts' debe ser texto no vacio"},
+            status_code=400,
+        )
+
+    etiqueta_slug = body.get("etiqueta_slug")
+    if etiqueta_slug is not None:
+        if not isinstance(etiqueta_slug, str):
+            return JSONResponse(
+                {"error": "campo 'etiqueta_slug' debe ser texto"}, status_code=400
+            )
+        etiqueta_slug = etiqueta_slug.strip()
+        if etiqueta_slug and (etiqueta_slug != etiqueta_slug.lower() or " " in etiqueta_slug):
+            return JSONResponse(
+                {"error": "campo 'etiqueta_slug' debe venir pre-normalizado "
+                          "(slugify de Argos): sin mayusculas ni espacios"},
+                status_code=400,
+            )
+        etiqueta_slug = etiqueta_slug or None
+
+    include_archived = body.get("include_archived", False)
+    if not isinstance(include_archived, bool):
+        return JSONResponse(
+            {"error": "campo 'include_archived' debe ser booleano"}, status_code=400
+        )
+
+    try:
+        payload = resolve_mesa_fb(etiqueta_slug, concepts, include_archived)
+    except Exception:  # noqa: BLE001
+        logging.exception("argos_mesa_resolve backend fallo")
+        return JSONResponse({"error": "backend no disponible"}, status_code=503)
+    return _SafeJSONResponse(payload)
+
+
 mcp_http = mcp.http_app(
     allowed_hosts=MCP_ALLOWED_HOSTS,
     allowed_origins=MCP_ALLOWED_ORIGINS or None,
@@ -1249,6 +1311,7 @@ app = Starlette(
         Route("/bff/v1/graph", bff_graph, methods=["POST"]),
         Route("/argos/v1/thread", argos_thread, methods=["POST"]),
         Route("/argos/v1/alerts", argos_alerts, methods=["POST"]),
+        Route("/argos/v1/mesa_resolve", argos_mesa_resolve, methods=["POST"]),
     ],
     lifespan=mcp_http.lifespan,
 )
