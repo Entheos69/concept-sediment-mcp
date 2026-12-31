@@ -55,6 +55,11 @@ from discard_queries import get_discards_detail
 from write_queries import record_measurement
 from audit_queries import init_audit_log_table, get_audit_log
 from mesa_fb_queries import resolve_mesa_fb
+from mesa_ingest_queries import (
+    init_mesa_proposal_table,
+    upsert_mesa_proposal,
+    VALID_ACCIONES,
+)
 
 # ── Configuración ──
 MCP_PORT = int(os.environ.get("MCP_PORT", os.environ.get("PORT", "8000")))
@@ -93,6 +98,7 @@ async def app_lifespan(server):
     """Inicializa pool de conexiones + audit log al arrancar, cierra al parar."""
     engine = get_engine()
     init_audit_log_table()
+    init_mesa_proposal_table()
     yield {"engine": engine}
     dispose_engine()
 
@@ -1298,6 +1304,155 @@ async def argos_mesa_resolve(request):
     return _SafeJSONResponse(payload)
 
 
+# Cota de tamano del ingest (ACUERDO §1: "validacion Pydantic + cota de tamano").
+# Un emit es un subconjunto del entry del ledger (emit_id + <=50 conceptos +
+# mesa_propuesta pequena); 64 KiB es techo holgado y corta payloads abusivos
+# antes de parsear JSON. Fail-closed: excedido -> 413, no se lee el cuerpo.
+MAX_INGEST_BYTES = 64 * 1024
+
+
+def _derive_project_from_session(session_id: Optional[str]) -> Optional[str]:
+    """Prefijo de project del session_id (patron vivo en cs_get_discards).
+
+    El convenio es `session_id` = `{project}-{resto}` (el filtro usa LIKE
+    '{project}-%'), asi que el project es el prefijo hasta el primer guion.
+    """
+    if not session_id:
+        return None
+    return session_id.split("-", 1)[0] or None
+
+
+async def argos_mesa_ingest(request):
+    """POST /argos/v1/mesa_ingest — valvula push-at-emit (A'), scoped a Argos.
+
+    Superficie de ESCRITURA SEPARADA y de proposito unico (ACUERDO 83aa8c3 §1):
+    upsert idempotente SOLO a mcp_mesa_proposal (candado I1: nunca graph_*),
+    bearer fail-closed, cota de tamano, validacion de campos, auditada. El Torno
+    (/bff, /argos/v1/thread, /argos/v1/alerts) sigue read-only: esta es otra ruta.
+
+    Idempotente por `emit_id` -> el reintento-desde-ledger de Argos es seguro.
+    El `estatus` se fuerza a 'pending' en el backend; `confirmed` lo deriva d1.
+    """
+    rejected = await _bff_guard(request, env_var="ARGOS_BEARER_TOKEN", service="Argos")
+    if rejected is not None:
+        return rejected
+
+    # Cota de tamano ANTES de parsear (fail-closed sobre cuerpo abusivo).
+    raw_body = await request.body()
+    if len(raw_body) > MAX_INGEST_BYTES:
+        return JSONResponse(
+            {"error": f"payload excede la cota de {MAX_INGEST_BYTES} bytes"},
+            status_code=413,
+        )
+    try:
+        body = json.loads(raw_body) if raw_body else None
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"error": "JSON invalido"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "body debe ser un objeto JSON"}, status_code=400)
+
+    # emit_id: clave del upsert idempotente (PK, VARCHAR(128)).
+    emit_id = body.get("emit_id")
+    if not isinstance(emit_id, str) or not emit_id.strip():
+        return JSONResponse(
+            {"error": "campo 'emit_id' requerido (texto no vacio)"}, status_code=400
+        )
+    emit_id = emit_id.strip()
+    if len(emit_id) > 128:
+        return JSONResponse(
+            {"error": "campo 'emit_id' excede 128 caracteres"}, status_code=400
+        )
+
+    # concepts: nombres exactos (mismo rango que mesa_resolve: 1-50).
+    concepts = body.get("concepts")
+    if not isinstance(concepts, list) or not (1 <= len(concepts) <= 50):
+        return JSONResponse(
+            {"error": "campo 'concepts' requerido (lista de 1-50)"}, status_code=400
+        )
+    if not all(isinstance(c, str) and c.strip() for c in concepts):
+        return JSONResponse(
+            {"error": "cada item de 'concepts' debe ser texto no vacio"},
+            status_code=400,
+        )
+
+    # session_id (opcional, VARCHAR(200)): alimenta el fallback de project.
+    session_id = body.get("session_id")
+    if session_id is not None:
+        if not isinstance(session_id, str):
+            return JSONResponse(
+                {"error": "campo 'session_id' debe ser texto"}, status_code=400
+            )
+        session_id = session_id.strip() or None
+        if session_id and len(session_id) > 200:
+            return JSONResponse(
+                {"error": "campo 'session_id' excede 200 caracteres"}, status_code=400
+            )
+
+    # project: explicito del YAML si viene; si no, prefijo del session_id (§2).
+    project = body.get("project")
+    if project is not None and not isinstance(project, str):
+        return JSONResponse(
+            {"error": "campo 'project' debe ser texto"}, status_code=400
+        )
+    project = (project or "").strip() or _derive_project_from_session(session_id)
+    if project and len(project) > 100:
+        return JSONResponse(
+            {"error": "campo 'project' excede 100 caracteres"}, status_code=400
+        )
+
+    # accion (opcional): enum del emit (ACUERDO §2). VALID_ACCIONES = fuente unica.
+    accion = body.get("accion")
+    if accion is not None:
+        if not isinstance(accion, str) or accion not in VALID_ACCIONES:
+            return JSONResponse(
+                {"error": f"campo 'accion' invalido (uno de {sorted(VALID_ACCIONES)})"},
+                status_code=400,
+            )
+
+    # author{human,ia} (opcional).
+    author = body.get("author")
+    author_human = author_ia = None
+    if author is not None:
+        if not isinstance(author, dict):
+            return JSONResponse(
+                {"error": "campo 'author' debe ser un objeto"}, status_code=400
+            )
+        h, a = author.get("human"), author.get("ia")
+        author_human = str(h)[:100] if h is not None else None
+        author_ia = str(a)[:100] if a is not None else None
+
+    # mesa_propuesta (opcional): JSONB opaco. No se valida su slug interno (la
+    # Mesa no tiene slug; validarlo seria el gemelo sobre la interfaz).
+    mesa_propuesta = body.get("mesa_propuesta")
+    if mesa_propuesta is not None and not isinstance(mesa_propuesta, dict):
+        return JSONResponse(
+            {"error": "campo 'mesa_propuesta' debe ser un objeto"}, status_code=400
+        )
+
+    ts = body.get("ts")
+    if ts is not None and not isinstance(ts, str):
+        return JSONResponse({"error": "campo 'ts' debe ser texto ISO"}, status_code=400)
+
+    try:
+        result = upsert_mesa_proposal(
+            emit_id=emit_id,
+            concepts=concepts,
+            raw=body,
+            ts=ts,
+            session_id=session_id,
+            project=project,
+            author_human=author_human,
+            author_ia=author_ia,
+            mesa_propuesta=mesa_propuesta,
+            accion=accion,
+            agent="Argos",
+        )
+    except Exception:  # noqa: BLE001
+        logging.exception("argos_mesa_ingest backend fallo")
+        return JSONResponse({"error": "backend no disponible"}, status_code=503)
+    return _SafeJSONResponse(result)
+
+
 mcp_http = mcp.http_app(
     allowed_hosts=MCP_ALLOWED_HOSTS,
     allowed_origins=MCP_ALLOWED_ORIGINS or None,
@@ -1311,6 +1466,7 @@ app = Starlette(
         Route("/argos/v1/thread", argos_thread, methods=["POST"]),
         Route("/argos/v1/alerts", argos_alerts, methods=["POST"]),
         Route("/argos/v1/mesa_resolve", argos_mesa_resolve, methods=["POST"]),
+        Route("/argos/v1/mesa_ingest", argos_mesa_ingest, methods=["POST"]),
     ],
     lifespan=mcp_http.lifespan,
 )
