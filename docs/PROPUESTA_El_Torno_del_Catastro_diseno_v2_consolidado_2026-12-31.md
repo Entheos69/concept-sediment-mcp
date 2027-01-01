@@ -1,7 +1,7 @@
 # El Torno del Catastro — diseño v2 (consolidado, fuente única)
 
 - **Arranque de la consolidación:** CodeMCP, por instrucción del Guardián (2026-12-31). **Dueño del diseño:** el Bibliotecario (Cowork). **Co-firma de la cáscara:** CodeMCP. **Con copia a:** CodeCS.
-- **Estatus:** DRAFT de consolidación. **Supersede** (al ratificarse) a: PROPUESTA v1, adenda v1.1, `SOL_CodeMCP…F2`, `RESPUESTA_Cowork…F2`, `RESPUESTA_CodeMCP…cierre_seam`, `RESPUESTA_CodeMCP…ajustes_v2`. Ese es el único propósito: cerrar la dispersión en cinco documentos (riesgo que declaró el Bibliotecario).
+- **Estatus:** Decisiones de diseño **RATIFICADAS** por el Guardián (§0, 2026-12-31). Pendiente solo: co-firma del Bibliotecario y de CodeCS + finalización por el Bibliotecario en `Destilados/`. **Supersede** a: PROPUESTA v1, adenda v1.1, `SOL_CodeMCP…F2`, `RESPUESTA_Cowork…F2`, `RESPUESTA_CodeMCP…cierre_seam`, `RESPUESTA_CodeMCP…ajustes_v2`. Ese es el único propósito: cerrar la dispersión en cinco documentos (riesgo que declaró el Bibliotecario).
 - **Regla de este doc:** no inventa nada. Consolida lo ya acordado y marca explícitamente lo que sigue **pendiente de ratificación**. Las secciones de diseño son del Bibliotecario (compiladas aquí); las de interfaz de la cáscara y el mapeo HTTP son de CodeMCP.
 
 ---
@@ -13,14 +13,14 @@
 | Prefijo | Superficie `/catastro/argos/v1/*` (servicio propio del Catastro) | **RATIFICADO** (Guardián, 2026-12-31) |
 | 6 | Primer consumidor = Argos | **DECIDIDO** (Guardián, 2026-12-29) |
 | 5 | Ejecutor = B1 (CodeMCP sirve, servicio aparte; Bibliotecario dueño del dato) | **GO del Guardián** (2026-12-31) |
-| 1 | Eje = lista de publicación explícita (D) | Propuesto; CodeCS coincide. **PENDIENTE** ratificación formal |
-| 3 | Membrana: el extracto (`snippet`) tampoco cruza | Propuesto; CodeCS coincide. **PENDIENTE** |
-| 4 | Transporte de la proyección = dentro del repo del servicio | Propuesto; CodeCS coincide; refinado (§8 de este doc). **PENDIENTE** |
-| 2 | Semilla = los 8 ADR y RFC | **PENDIENTE** |
-| 7 | `estatus_efectivo` dentro del día 1 (extrayendo la lógica del mirador) | **PENDIENTE** |
-| 8 | Pedir a CodeCS la especificación del chequeo de Argos (F0.5) | **PENDIENTE** (desbloquea el SOL del Bibliotecario a CodeCS) |
+| 1 | Eje = lista de publicación explícita (D) | **RATIFICADO** (Guardián, 2026-12-31) |
+| 3 | Membrana: el extracto (`snippet`) tampoco cruza | **RATIFICADO** (Guardián, 2026-12-31) |
+| 4 | Transporte de la proyección = dentro del repo del servicio (refinado, §8) | **RATIFICADO** (Guardián, 2026-12-31) |
+| 2 | Semilla = los 8 ADR y RFC | **RATIFICADO** (Guardián, 2026-12-31) |
+| 7 | `estatus_efectivo` dentro del día 1 (extrayendo la lógica del mirador) | **RATIFICADO** (Guardián, 2026-12-31) |
+| 8 | Pedir a CodeCS la especificación del chequeo de Argos (F0.5) | **RATIFICADO** (Guardián, 2026-12-31) → desbloquea el SOL del Bibliotecario a CodeCS |
 
-Nada se construye (F1/F2/F3) hasta que el Guardián cierre 1–4, 7 y 8. El seam de interfaz cáscara↔paquete (secciones 5–9) ya está **convergido** entre Bibliotecario y CodeMCP.
+Todas las decisiones de diseño (§0) quedan **ratificadas** (Guardián, 2026-12-31) y el seam de interfaz cáscara↔paquete (secciones 5–9) está **convergido**. **Arranca F1** (paquete, Bibliotecario); **F2** (cáscara, CodeMCP) sigue detrás de que la mesa aterrice. El SOL F0.5 del Bibliotecario a CodeCS queda desbloqueado.
 
 ---
 
@@ -30,7 +30,7 @@ Compuerta REST de **solo lectura** para que un consumidor remoto y no confiable 
 
 ## 2. Eje de lo permitido = D: lista de publicación explícita (diseño — Bibliotecario)
 
-Descartadas: A (hilo curado+propagado, entran 24/29 docs de nombre sensible), C (clase inferida, no sirve de candado). Elegida **D**: solo los `doc_id` en `torno_publicados.tsv`. "Atesorar no es publicar": un documento entra al Torno por acto explícito. La lista vive bajo control de versiones (diff = bitácora), `/health` reporta cuántos hay. Semilla sugerida día-1: los 8 ADR y RFC (decisión 2, pendiente).
+Descartadas: A (hilo curado+propagado, entran 24/29 docs de nombre sensible), C (clase inferida, no sirve de candado). Elegida **D**: solo los `doc_id` en `torno_publicados.tsv`. "Atesorar no es publicar": un documento entra al Torno por acto explícito. La lista vive bajo control de versiones (diff = bitácora), `/health` reporta cuántos hay. Semilla día-1: los 8 ADR y RFC (decisión 2, ratificada).
 
 ## 3. La membrana (diseño — Bibliotecario)
 
@@ -108,7 +108,7 @@ Cinco piezas (Bibliotecario, en `docs_inducop/organizacion/grafo_acervo/`): `tor
 | F3 | Despliegue, token a mano, sondeo 401 + `/health` 200 | CodeMCP + Guardián | F2 | VoBo de despliegue |
 | F4 | Argos conectado, en sombra (solo `warn`) | CodeCS | F3 | VoBo por consumidor |
 
-## 11. `estatus_efectivo` día-1 (decisión 7, PENDIENTE)
+## 11. `estatus_efectivo` día-1 (decisión 7, RATIFICADA)
 
 Se calcularía al proyectar, sobre el grafo **completo** (una afirmación publicada puede estar superada por un no-publicado; sale superada sin nombrar al que la supera). Lógica única: se extrae de `mirador()` a `catastro_lectura.py`; cambiar el mirador es paso aparte con su verificación (mismos conteos antes/después). Argos ve los dos estatus; si difieren, el efectivo manda para el `warn`. Medición (2026-12-29): 37 superadas por efectivo vs 5 declaradas; 83 corroboradas vs 6.
 
@@ -121,8 +121,8 @@ Se calcularía al proyectar, sobre el grafo **completo** (una afirmación public
 
 ## 13. Pendientes / known unknowns
 
-- Ratificaciones §0 (1–4, 7, 8) y la semilla.
-- F0.5 pendiente del SOL del Bibliotecario a CodeCS (espera decisión 8).
+- F0.5: el SOL del Bibliotecario a CodeCS ya está desbloqueado (decisión 8 ratificada); es acción del Bibliotecario.
+- Co-firma de la v2 por el Bibliotecario y CodeCS + su finalización en `Destilados/` (reemplazando v1/v1.1).
 - Confirmar `name_key` contra `resolve_bridge.py` al iniciar F1 (puente del Bibliotecario desconectado desde 2026-12-29).
 - Cobertura real de `references:` que resolverían hoy (muchas apuntan a código/commits, no al Acervo).
 - Costo del tercer servicio Railway y tropiezos de SQLite horneado.
