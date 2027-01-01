@@ -237,3 +237,114 @@ def upsert_mesa_proposal(
         raise
     finally:
         session.close()
+
+
+# ── d1: cola de propuestas pending + derivacion de `confirmed` (read-only) ──
+# ACUERDO §4: "d1 endpoint read-only WHERE pending; deriva confirmed de
+# MesaMembership". El `estatus` de la tabla se queda en 'pending' para siempre
+# (la valvula nunca lo flipea); `confirmed` NO se almacena, se DERIVA en read-time:
+# una propuesta esta confirmada cuando el flip tatuo su sesion en alguna mesa, i.e.
+# EXISTS membership con tattooed_by_session = proposal.session_id (verificado: esa
+# columna guarda el session_id con el mismo formato que el emit). Cero escritura:
+# El Torno sigue read-only; la unica escritura del perimetro es la valvula de ingest.
+
+# SELECT base; el EXISTS/COUNT/array_agg por sesion derivan confirmed + aterrizaje.
+_PENDING_SELECT = """
+    SELECT
+        p.emit_id, p.ts, p.session_id, p.project, p.concepts_json,
+        p.mesa_propuesta_json, p.accion, p.received_at, p.updated_at,
+        EXISTS (
+            SELECT 1 FROM graph_mesamembership mm
+            WHERE mm.tattooed_by_session = p.session_id
+        ) AS confirmed,
+        (
+            SELECT COUNT(*) FROM graph_mesamembership mm2
+            WHERE mm2.tattooed_by_session = p.session_id
+        ) AS tattooed_concepts,
+        (
+            SELECT array_agg(DISTINCT me.name)
+            FROM graph_mesamembership mm3
+            JOIN graph_mesa me ON me.id = mm3.mesa_id
+            WHERE mm3.tattooed_by_session = p.session_id
+        ) AS landed_mesas
+    FROM mcp_mesa_proposal p
+    WHERE p.estatus = 'pending'
+"""
+
+# Filtro de la cola ABIERTA: pending en tabla Y aun sin tatuar (no derivado-confirmed).
+_NOT_CONFIRMED_CLAUSE = """
+    AND NOT EXISTS (
+        SELECT 1 FROM graph_mesamembership mmf
+        WHERE mmf.tattooed_by_session = p.session_id
+    )
+"""
+
+
+def get_pending_proposals(project: Optional[str] = None,
+                          include_confirmed: bool = False,
+                          limit: int = 50) -> dict:
+    """Sirve las propuestas pending de la mesa + deriva `confirmed` (read-only).
+
+    Args:
+        project: filtra por prefijo de session_id ('{project}-%', patron de
+                 cs_get_discards). None = todos los proyectos.
+        include_confirmed: False (default) devuelve SOLO la cola abierta (pending
+                 en tabla y aun sin tatuar). True devuelve todas las pending,
+                 cada una anotada con `confirmed` y el aterrizaje.
+        limit: 1-200, default 50.
+
+    Returns:
+        {
+          "proposals": [ {emit_id, ts, session_id, project, concepts,
+                          mesa_propuesta, accion, received_at, updated_at,
+                          confirmed: bool, tattooed_concepts: int,
+                          landed_mesas: [<name>, ...] } , ... ],
+          "summary": {"returned": int, "open": int, "confirmed": int}
+        }
+    NO escribe: `confirmed` se deriva de graph_mesamembership.tattooed_by_session
+    == session_id (el flip es el unico write de Mesa). Cola en orden FIFO
+    (received_at ASC) para que el consumidor (d2) procese lo mas viejo primero.
+    """
+    sql = _PENDING_SELECT
+    params = {}
+    if project:
+        sql += " AND p.session_id LIKE :project_prefix"
+        params["project_prefix"] = f"{project}-%"
+    if not include_confirmed:
+        sql += _NOT_CONFIRMED_CLAUSE
+    sql += " ORDER BY p.received_at ASC LIMIT :limit"
+    params["limit"] = max(1, min(int(limit), 200))
+
+    session = get_session()
+    try:
+        rows = session.execute(text(sql), params).mappings().fetchall()
+        proposals = []
+        n_confirmed = 0
+        for r in rows:
+            confirmed = bool(r["confirmed"])
+            if confirmed:
+                n_confirmed += 1
+            proposals.append({
+                "emit_id": r["emit_id"],
+                "ts": r["ts"].isoformat() if r["ts"] else None,
+                "session_id": r["session_id"],
+                "project": r["project"],
+                "concepts": r["concepts_json"],
+                "mesa_propuesta": r["mesa_propuesta_json"],
+                "accion": r["accion"],
+                "received_at": r["received_at"].isoformat() if r["received_at"] else None,
+                "updated_at": r["updated_at"].isoformat() if r["updated_at"] else None,
+                "confirmed": confirmed,
+                "tattooed_concepts": int(r["tattooed_concepts"] or 0),
+                "landed_mesas": list(r["landed_mesas"]) if r["landed_mesas"] else [],
+            })
+        return {
+            "proposals": proposals,
+            "summary": {
+                "returned": len(proposals),
+                "open": len(proposals) - n_confirmed,
+                "confirmed": n_confirmed,
+            },
+        }
+    finally:
+        session.close()

@@ -58,6 +58,7 @@ from mesa_fb_queries import resolve_mesa_fb
 from mesa_ingest_queries import (
     init_mesa_proposal_table,
     upsert_mesa_proposal,
+    get_pending_proposals,
     VALID_ACCIONES,
 )
 
@@ -1453,6 +1454,55 @@ async def argos_mesa_ingest(request):
     return _SafeJSONResponse(result)
 
 
+async def argos_mesa_pending(request):
+    """POST /argos/v1/mesa_pending — d1: cola de propuestas pending, scoped a Argos.
+
+    Read-only (El Torno sigue read-only; la valvula de ingest es la unica escritura).
+    Sirve mcp_mesa_proposal WHERE estatus='pending' y DERIVA `confirmed` de
+    graph_mesamembership (tattooed_by_session == session_id): el flip draft->reviewed
+    que tatua la sesion es el unico write de Mesa, y aqui se reconstruye el estado
+    (el evento confirm del ledger NO viaja, ACUERDO §1/§4). `confirmed` no se
+    almacena; se calcula por request.
+
+    Body opcional: {"project": <str>, "include_confirmed": <bool>, "limit": <int>}.
+    Por defecto (include_confirmed=false) devuelve SOLO la cola abierta.
+    """
+    rejected = await _bff_guard(request, env_var="ARGOS_BEARER_TOKEN", service="Argos")
+    if rejected is not None:
+        return rejected
+    # Body opcional.
+    project = None
+    include_confirmed = False
+    limit = 50
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        body = None
+    if body is not None:
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "body debe ser un objeto JSON"}, status_code=400)
+        project = body.get("project") or None
+        if project is not None and not isinstance(project, str):
+            return JSONResponse({"error": "campo 'project' debe ser texto"}, status_code=400)
+        include_confirmed = body.get("include_confirmed", False)
+        if not isinstance(include_confirmed, bool):
+            return JSONResponse(
+                {"error": "campo 'include_confirmed' debe ser booleano"}, status_code=400
+            )
+        limit = body.get("limit", 50)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not (1 <= limit <= 200):
+            return JSONResponse(
+                {"error": "campo 'limit' fuera de rango (1-200)"}, status_code=400
+            )
+
+    try:
+        payload = get_pending_proposals(project, include_confirmed, limit)
+    except Exception:  # noqa: BLE001
+        logging.exception("argos_mesa_pending backend fallo")
+        return JSONResponse({"error": "backend no disponible"}, status_code=503)
+    return _SafeJSONResponse(payload)
+
+
 mcp_http = mcp.http_app(
     allowed_hosts=MCP_ALLOWED_HOSTS,
     allowed_origins=MCP_ALLOWED_ORIGINS or None,
@@ -1467,6 +1517,7 @@ app = Starlette(
         Route("/argos/v1/alerts", argos_alerts, methods=["POST"]),
         Route("/argos/v1/mesa_resolve", argos_mesa_resolve, methods=["POST"]),
         Route("/argos/v1/mesa_ingest", argos_mesa_ingest, methods=["POST"]),
+        Route("/argos/v1/mesa_pending", argos_mesa_pending, methods=["POST"]),
     ],
     lifespan=mcp_http.lifespan,
 )
